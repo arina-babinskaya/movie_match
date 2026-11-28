@@ -187,6 +187,7 @@ export function App() {
             {search.resource?.error && <ErrorState message={search.resource.error} retry={() => void runSearch(search.request)} />}
             {searchResults && <div className="results-content">
               {searchResults.algorithm === 'mock' && <p className="demo-note">Поиск по совпадению слов</p>}
+              {searchResults.algorithm === 'semantic' && <p className="demo-note">Семантический поиск</p>}
               {searchResults.results.length ? grid(searchResults.results.map(result => result.movie))
                 : <EmptyState title="Фильмы не найдены">Попробуйте изменить описание или ослабить фильтры.</EmptyState>}
             </div>}

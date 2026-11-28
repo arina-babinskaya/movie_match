@@ -1,43 +1,39 @@
-# Локальные режимы запуска
+# Локальный запуск MovieMatch
 
-MovieMatch работает на одном компьютере. React, FastAPI, PostgreSQL и поисковый адаптер используют локальные ресурсы. Образы Docker, зависимости и веса выбранной модели скачиваются на этапе подготовки.
+Основная конфигурация Compose запускает PostgreSQL и FastAPI с собранным React-интерфейсом на [localhost:8000](http://localhost:8000). FastAPI использует CPU и локальный индекс E5. Постоянная база хранится в томе `postgres_data`. Штатные `stop`, `restart` и `down` сохраняют этот том. [Первый запуск](../README.md#первый-запуск-с-новой-базой)
 
-## Разработка
+Профиль `dev` добавляет Vite на [localhost:5173](http://localhost:5173). Vite проксирует `/api` на backend, отслеживает изменение исходников с polling и использует отдельный том для `node_modules`. Для Python-изменений пересоберите API командой `docker compose up -d --build --wait api`. Для проверки production-cookie используйте адрес `http://localhost:8000`.
 
-`make start` объединяет `docker-compose.yml` и `docker-compose.override.yml`. API и Vite доступны через loopback на портах 8000 и 5173. PostgreSQL доступна внутри сети Compose. Миграции и первичный импорт выполняются отдельными командами после запуска PostgreSQL. Vite проксирует `/api` на backend, поэтому браузер отправляет запросы на тот же origin, с которого загрузил страницу. [Первый запуск](../README.md#первый-запуск)
-
-Vite следит за исходниками с polling в контейнере, включая Docker Desktop. Uvicorn использует watchfiles с polling для Python-файлов в `backend/app`. Когда меняются зависимости, выполните `make build`, затем `make start`. Зависимости frontend помещаются в отдельный анонимный том, который Compose обновляет при пересоздании контейнера. PostgreSQL использует именованный том `postgres_data`. У тома отдельного checkout обычно будет другое имя, потому что Compose добавляет префикс проекта.
-
-## Готовая локальная сборка
-
-Чтобы проверить режим production, укажите только базовую конфигурацию. Она использует собранные файлы React и обычный Uvicorn. Node, Vite dev server, watchfiles, pytest и монтирование исходников отсутствуют в запущенном окружении. Оба режима используют одну PostgreSQL. Перед переключением остановите текущий режим.
-
-```sh
-docker compose stop api frontend
-docker compose -f docker-compose.yml build api
-docker compose -f docker-compose.yml up -d --wait db
-docker compose -f docker-compose.yml run --rm --no-deps api alembic upgrade head
-# Первичный импорт для новой БД
-docker compose -f docker-compose.yml run --rm --no-deps api python -m app.db.seed --catalog full
-docker compose -f docker-compose.yml up -d --wait
-# Интерфейс и API доступны на http://localhost:8000
-docker compose -f docker-compose.yml down
-```
-
-В этом режиме обращайтесь по `http://localhost:8000`: cookie с флагом `Secure` опирается на исключение современных браузеров для localhost. Образы разработки и готовой сборки используют одну схему БД. Первая сборка для каждого режима может потребовать сеть. Для повторного запуска уже собранного образа используйте `up -d --wait` без `--build`.
-
-## Настройки и работа без сети
+## Настройки
 
 | Переменная | Назначение |
 |---|---|
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Учетные данные и имя локальной БД. Укажите URL-безопасные значения перед первичной инициализацией тома |
-| `SEARCH_ENGINE` | `mock` по умолчанию или путь к установленной фабрике в формате `package.module:factory` |
-| `CATALOG_MODE` | `full` по умолчанию (`tmdb:*`) или `demo` (`demo:*`) |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Данные локальной базы. Укажите URL-безопасные значения до первого создания тома |
+| `CATALOG_MODE` | `full` для `tmdb:*` по умолчанию. Для демофикстур укажите `demo` |
+| `SEARCH_ENGINE` | При пустом значении полный режим выбирает E5, а деморежим — поиск по словам. Поддерживаются явные `semantic`, `mock` и `package.module:factory` |
 | `SEARCH_RATE_LIMIT` | Лимит поиска на клиентский адрес. По умолчанию 30 запросов в минуту |
-| `DATABASE_URL` | Подключение при запуске backend напрямую. В Compose собирается из `POSTGRES_*` |
-| `FRONTEND_ORIGINS` | При прямом запуске и отдельных origins можно задать точный список через запятую. При Vite proxy не требуется |
-| `IMAGE_CACHE_DIR` | Путь к каталогу скачанных изображений. Compose использует `/app/data/images` |
+| `E5_INDEX_PATH`, `E5_HF_CACHE` | Пути на хосте к индексу и кешу модели. По умолчанию `./data/nlp/e5` и `./data/huggingface` |
+| `DATABASE_URL`, `FRONTEND_ORIGINS`, `IMAGE_CACHE_DIR` | Подключение, допустимые origins и кеш изображений для прямого запуска backend |
 
-Compose монтирует `data/processed` и `data/images` только для чтения. Основному импортеру нужны два JSON-файла. Обычный запуск строит снимок из PostgreSQL. На Windows остановите API перед повторной предобработкой, если Docker удерживает каталог. После загрузки следующей версии каталога запустите API снова. Docker target `test` содержит инструменты предобработки для `make test-data`. Тесты PyTorch выполняются отдельно в локальном ML-окружении. [Команды NLP](nlp-quickstart.md#запуск-в-powershell)
+Compose подключает Parquet, индекс и кеши только для чтения и устанавливает `HF_HUB_OFFLINE=1`. Для офлайн-запуска заранее соберите образы и подготовьте модель. При отсутствующих постерах frontend отображает стандартную заглушку. [Управление индексом и кешем E5](nlp-quickstart.md)
 
-Для полностью локальной работы NLP-адаптер должен загружать модель и индекс с диска. Для библиотек Hugging Face используйте локальные пути и настройки офлайн-режима, например `HF_HUB_OFFLINE=1` и `local_files_only=True` там, где это поддерживается. Участники заранее скачивают одинаковые версии моделей и зависимостей. Если адаптер запускается в Docker, его зависимости добавляются в образ, а каталог артефактов подключается в контейнер. Основные шрифты входят в frontend-сборку. В офлайн-каталоге отсутствующим постерам соответствует стандартная заглушка.
+## Тесты в PowerShell
+
+В корне проекта поднимите PostgreSQL и создайте временную базу с уникальным именем. В примере используется сервис `backend-tests` из профиля `test`.
+
+```powershell
+docker compose up -d --wait db
+docker compose --profile test build backend-tests
+$testDb = "moviematch_$([guid]::NewGuid().ToString('N').Substring(0,8))_test"
+docker compose exec -T db sh -ec 'createdb -U "$POSTGRES_USER" "$1"' sh $testDb
+try {
+    docker compose --profile test run --rm --no-deps -T backend-tests sh -ec 'export TEST_DATABASE_URL="${DATABASE_URL%/*}/$1"; python -m pytest --ignore=tests/test_transformer.py --ignore=tests/test_semantic_index.py && python -m scripts.generate_types --check' sh $testDb
+    if ($LASTEXITCODE) { throw 'Проверки backend завершились с ошибкой' }
+    docker build --target web -f backend/Dockerfile .
+    if ($LASTEXITCODE) { throw 'Сборка frontend завершилась с ошибкой' }
+} finally {
+    docker compose exec -T db sh -ec 'dropdb -U "$POSTGRES_USER" --if-exists "$1"' sh $testDb
+}
+```
+
+Для проверки с реальной моделью используйте `E5_REAL_SMOKE=1` и локальный кеш. [Тесты E5](nlp-quickstart.md#оценка-и-тесты)

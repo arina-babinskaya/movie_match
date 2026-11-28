@@ -1,6 +1,6 @@
 # Архитектура MovieMatch
 
-Frontend и backend разрабатываются отдельно. Backend работает как модульный монолит FastAPI с одной PostgreSQL. В готовой локальной сборке тот же процесс обслуживает статические файлы Vite и API на одном localhost-origin. В режиме разработки Vite и Uvicorn следят за исходниками в отдельных контейнерах.
+Frontend и backend разрабатываются отдельно. Backend работает как модульный монолит FastAPI с одной PostgreSQL. В готовой локальной сборке тот же процесс обслуживает статические файлы Vite и API на одном localhost-origin. Профиль `dev` добавляет Vite и отслеживание изменений frontend.
 
 ```mermaid
 flowchart LR
@@ -8,13 +8,15 @@ flowchart LR
     API -->|SearchRequest| S["SearchService"]
     API -->|CRUD| R["Repositories"]
     S -->|SearchRequest fields| E["SearchEngine Protocol"]
-    M["Mock / внешний NLP factory"] -. реализует .-> E
+    M["E5 / демо-адаптер / внешняя фабрика"] -. реализует .-> E
     S -->|movie UUID| R
     R --> D["SQLAlchemy / PostgreSQL"]
     D -->|каталог на старте| C["CatalogSnapshot"]
     C --> M
-    P["CSV → JSONL → COPY"] --> D
-    A["Alembic / seed"] --> D
+    P["CSV → нормализация → Parquet"] -->|app.db.seed| D
+    P -->|построение индекса| I["Векторы, UUID, манифест E5"]
+    I --> M
+    A["Alembic"] --> D
     S -->|жанры выдачи| T["GenreThemeResolver"]
     T -->|theme_id| API
 ```
@@ -36,4 +38,4 @@ UUID фильма стабилен при повторном импорте. О�
 
 Контракты хранятся в Pydantic. Скрипт проецирует используемое подмножество OpenAPI в TypeScript, CI проверяет актуальность результата. Пути и HTTP-методы указаны в клиенте, а полезная нагрузка типизирована по идентификатору операции.
 
-Основной каталог готовит `scripts.preprocess_movies`, а загружает `app.db.seed`. Альтернативный импорт и кеш изображений находятся в `backend/app/catalog/`. Backend выбирает тему в `backend/app/themes/`, а frontend применяет оформление в `frontend/src/themes/`. [Основная предобработка](data-preprocessing.md) · [Дополнительный каталог](dataset.md) · [Модуль тем](themes.md)
+Основной каталог готовит `scripts.preprocess_movies`, а загружает `app.db.seed`. Чтение Parquet и кеш изображений находятся в `backend/app/catalog/`. E5 использует энкодер из `app/nlp`, а ранжирование и фильтры выполняются в `app/search`. Backend выбирает тему в `backend/app/themes/`, а frontend применяет оформление в `frontend/src/themes/`. [Предобработка](data-preprocessing.md) · [Индекс E5](nlp-quickstart.md) · [Модуль тем](themes.md)

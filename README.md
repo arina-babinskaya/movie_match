@@ -1,91 +1,61 @@
 # MovieMatch
 
-MovieMatch — локальное веб-приложение для подбора фильмов. Текущий `MockSearchEngine` ищет совпадения слов в названиях, описаниях и жанрах реальных фильмов. Каталог, избранное и история хранятся в локальной PostgreSQL.
+MovieMatch — локальное приложение для подбора фильмов по смыслу запроса на русском и английском. Полный каталог использует предобученную модель `intfloat/multilingual-e5-small` и готовый E5-индекс. PostgreSQL хранит фильмы, историю и избранное. React отображает результаты, фильтры и жанровые темы.
 
-## Первый запуск
+## Запуск
 
-Понадобится Docker с Compose v2. Для первого импорта нужны `data/processed/movies_catalog.json` и `data/processed/genres.json`. Если готового каталога ещё нет, соберите его из локального CSV. [Предобработка каталога](docs/data-preprocessing.md)
-
-Из корня проекта в PowerShell выполните команды по порядку.
+Понадобится Docker с Compose v2. Из корня проекта в PowerShell выполните:
 
 ```powershell
-docker compose build
+docker compose up -d --wait
+```
+
+Откройте [MovieMatch](http://localhost:8000) или [Swagger](http://localhost:8000/docs). Для поиска попробуйте «Фильм про космические путешествия и чёрные дыры».
+
+### Первый запуск с новой базой
+
+Для полного режима нужны `data/processed/movies_cleaned.parquet`, `data/nlp/e5/` и локальный кеш модели `data/huggingface/`. Подготовьте их один раз, если в рабочей копии их ещё нет. [Предобработка каталога](docs/data-preprocessing.md) · [Модель и индекс E5](docs/nlp-quickstart.md)
+
+```powershell
+docker compose build api
 docker compose up -d --wait db
 docker compose run --rm --no-deps api alembic upgrade head
 docker compose run --rm --no-deps api python -m app.db.seed --catalog full
-docker compose up -d --wait --renew-anon-volumes
+docker compose up -d --wait
 ```
 
-Попробуйте запрос **Interstellar** или **space travel**. По умолчанию поисковый снимок включает записи с `external_id` вида `tmdb:<id>`. Если у результатов есть общий жанр, интерфейс включает его тему. [Интерфейс](http://localhost:5173) · [Swagger](http://localhost:8000/docs)
+Для обновления каталога выполните повторный импорт и подготовьте индекс на той же ревизии. Перезапустите API после публикации нового индекса. [Обновление индекса](docs/nlp-quickstart.md#обновление-индекса)
 
-При последующих запусках достаточно `docker compose up -d --wait`. После обновления каталога повторите импорт и выполните `docker compose restart api`. Команда `docker compose logs --tail=80 api` покажет число фильмов и время построения снимка и индекса. При появлении новой миграции выполните `alembic upgrade head` отдельной командой перед запуском обновлённого backend.
+### Деморежим
 
-## Деморежим
+```powershell
+$env:CATALOG_MODE = 'demo'
+docker compose up -d --wait db
+docker compose run --rm --no-deps api alembic upgrade head
+docker compose run --rm --no-deps api python -m app.db.seed --catalog demo
+docker compose up -d --wait
+```
 
-Установите `$env:CATALOG_MODE = 'demo'` в PowerShell. После применения миграций выполните `docker compose run --rm --no-deps api python -m app.db.seed --catalog demo`, затем `docker compose up -d --wait`. Снимок будет содержать шесть демофильмов. Для возврата установите `$env:CATALOG_MODE = 'full'` и повторите `docker compose up -d --wait`. Избранное и история используют общую базу обоих режимов.
+Деморежим использует шесть встроенных фильмов и поиск по словам. Для возврата выполните `Remove-Item Env:CATALOG_MODE` и `docker compose up -d --wait`. При явном `SEARCH_ENGINE` используется настроенный адаптер. История и избранное хранятся в общей базе.
 
-## Ежедневная работа
+## Разработка и тесты
 
 | Команда | Действие |
 |---|---|
-| `make start` | Запустить режим разработки |
-| `make stop`, `make restart`, `make down` | Остановить, перезапустить или удалить контейнеры без удаления тома PostgreSQL |
-| `make build` | Пересобрать образы разработки |
-| `make migrate`, `make import` | Применить миграции или применить миграции и загрузить выбранный каталог |
-| `make prepare-data`, `make import-data` | Подготовить и импортировать отдельную поставку JSONL |
-| `make cache-images` | Предзагрузить ограниченное число изображений из поставки JSONL |
-| `make logs`, `make status` | Просмотреть журналы и состояние сервисов |
-| `make test` | Выполнить тесты на отдельной PostgreSQL, проверить TypeScript-контракты и собрать frontend |
-| `make test-data` | Выполнить только тесты предобработки |
+| `docker compose --profile dev up -d --wait` | Запустить приложение и [Vite](http://localhost:5173) с обновлением браузера при правке frontend |
+| `docker compose up -d --build --wait api` | Пересобрать API после изменения Python-кода |
+| `docker compose logs --tail 80 api` | Посмотреть состояние загрузки каталога и модели E5 |
+| `docker compose stop` | Остановить штатные сервисы с сохранением данных |
+| `make migrate`, `make import` | Применить миграции или применить миграции и импортировать каталог |
+| `make prepare-data`, `make cache-images` | Подготовить Parquet или заранее скачать изображения |
+| `make test`, `make test-data`, `make semantic-test` | Проверить API, TypeScript и сборку, предобработку или E5 |
 
-Vite и Uvicorn отслеживают изменения исходников в режиме разработки. Для готового frontend есть отдельный режим запуска. [Локальные режимы запуска](docs/deployment.md)
+Команды PowerShell для тестов и параметры окружения описаны в разделе [локального запуска](docs/deployment.md). Команды для построения и оценки E5 приведены в [инструкции по NLP](docs/nlp-quickstart.md).
 
-## Запуск без контейнеров
+## Структура
 
-Используйте Python 3.13, Node.js 20.19+ или 22, npm и локальную PostgreSQL 17. Создайте базу, задайте `DATABASE_URL` в окружении или в `backend/.env` и выполните команды из корня проекта.
-
-```sh
-python3 -m venv .venv
-cd backend
-../.venv/bin/python -m pip install -r requirements-dev.txt
-../.venv/bin/python -m alembic upgrade head
-../.venv/bin/python -m app.db.seed --catalog full
-../.venv/bin/python -m uvicorn app.main:app --reload
-```
-
-Из второго терминала выполните `npm ci` и `npm run dev` внутри `frontend`. Для тестов API и предобработки установите `requirements-dev.txt` и `requirements-data.txt`. Для тестов датасета NLP и эмбеддингов добавьте `requirements-ml.txt`, затем выполните `python -m pytest` из `backend`. Для интеграционных тестов задайте `TEST_DATABASE_URL` с отдельной БД, имя которой заканчивается на `_test`. Команда `python -m scripts.generate_types --check` сверяет TypeScript-контракты. `python -m scripts.export_catalog` экспортирует снимок выбранного каталога.
-
-## Стек и структура
-
-```text
-backend/
-  app/
-    contracts.py         Pydantic-модели API и NLP
-    api/                 HTTP, cookie, лимиты
-    services.py          поиск и согласование каталога
-    db/                  SQLAlchemy, репозитории и импорт каталога
-    catalog/             Импорт JSONL и кеш изображений
-    themes/              Выбор темы по жанрам результатов
-    data/                демофикстуры Movie JSON
-    search/              интерфейс и поиск по совпадению слов
-    nlp/                 пакет для реализаций участника 1
-  alembic/               миграции PostgreSQL
-  scripts/               предобработка, экспорт снимка и генерация TypeScript
-  tests/                 pytest и интеграция с PostgreSQL
-frontend/
-  src/                   React, TypeScript, Vite, Tailwind CSS, Lucide
-docs/                    архитектура, контракты и эксплуатация
-```
-
-Участник 1 готовит датасет, индекс, поисковые алгоритмы и оценку качества. Участник 2 ведёт backend, БД, API, интерфейс и локальный запуск. Общие контракты обсуждаются совместно. Токенизация и Skip-gram используют `backend/requirements-ml.txt`. Пакеты для будущих сравнений поиска вынесены в `backend/requirements-search-baselines.txt`.
-
-- [Архитектура](docs/architecture.md)
-- [Контракты и API](docs/contracts.md)
-- [База данных](docs/database.md)
-- [Дизайн-система](docs/design-system.md)
-- [Локальные режимы запуска](docs/deployment.md)
-- [План разработки](docs/development-plan.md)
-- [Как подключить NLP-модуль](docs/nlp-quickstart.md)
-- [Предобработка каталога TMDB и IMDb](docs/data-preprocessing.md)
-- [Дополнительный импорт и кеш изображений](docs/dataset.md)
-- [Жанровые темы](docs/themes.md)
+- `backend/app` содержит HTTP API, контракты, импорт каталога, слой PostgreSQL, поиск и E5.
+- `backend/alembic` содержит миграции, `backend/scripts` — предобработку, индексацию, оценку и диагностические команды.
+- `frontend/src` содержит React-интерфейс, темы и сгенерированные контракты API.
+- `data` содержит локальный каталог, индекс и кеши.
+- `docs` содержит [архитектуру](docs/architecture.md), [контракты](docs/contracts.md), [схему БД](docs/database.md), [дизайн-систему](docs/design-system.md), [темы](docs/themes.md) и [план разработки](docs/development-plan.md).

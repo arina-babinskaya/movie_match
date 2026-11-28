@@ -3,6 +3,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import pyarrow as pa
+import pyarrow.parquet as pq
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -11,6 +13,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.catalog.parquet import CATALOG_FILE, PreparedMovie
 from app.contracts import Genre, Movie, SearchFilters, SearchRequest
 from app.db.models import MovieRow
 from app.db.repositories import CatalogRepository, VisitorRepository
@@ -163,15 +166,17 @@ def film(external_id="tmdb:157336", **changes):
 def test_rejects_missing_and_duplicate_catalog(tmp_path):
     with pytest.raises(ValueError, match="preprocess_movies"):
         read_catalog(tmp_path, "full")
-    (tmp_path / "genres.json").write_text('[{"slug":"sci-fi","name":"Science Fiction"}]', encoding="utf-8")
-    movie = film().model_dump_json()
-    path = tmp_path / "movies_catalog.json"
-    path.write_text(f"[{movie},{movie}]", encoding="utf-8")
+    movie = film().model_dump(mode="json") | {
+        "genre_names": ["Science Fiction"], "backdrop_url": None, "imdb_id": "tt0816692",
+    }
+    path = tmp_path / CATALOG_FILE
+    pq.write_table(pa.Table.from_pylist([movie, movie]), path)
     with pytest.raises(ValueError, match="duplicated movie identifiers"):
         read_catalog(tmp_path, "full")
-    path.write_text(f"[{movie}]", encoding="utf-8")
+    pq.write_table(pa.Table.from_pylist([movie, movie | {"id": str(uuid4()), "external_id": "tmdb:1", "title": ""}]), path)
     movies, genres = read_catalog(tmp_path, "full")
-    assert movies[0].external_id == "tmdb:157336" and genres[0].slug == "sci-fi"
+    assert len(movies) == 1 and movies[0].external_id == "tmdb:157336" and movies[0].imdb_id == "tt0816692"
+    assert genres[0].slug == "sci-fi" and genres[0].name == "Фантастика"
 
 
 def test_full_startup_requires_import(database_url):
@@ -224,9 +229,7 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
 
     from pydantic import TypeAdapter
 
-    from app.catalog.import_db import import_catalog as import_jsonl
     from app.catalog.media import cache_key
-    from app.catalog.prepare import PreparedMovie, stable_uuid
     from app.contracts import Movie, SearchRequest
     from app.db.repositories import CatalogRepository, VisitorRepository
     from app.search.mock import MockSearchEngine
@@ -235,18 +238,17 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
     url = "https://image.tmdb.org/t/p/w500/fixture.jpg"
     cache = tmp_path / (cache_key(url) + ".jpg")
     cache.write_bytes(b"\xff\xd8\xfffixture")
-    path = tmp_path / "catalogue.jsonl"
     old_id = UUID("8fd27601-f87b-4a5c-b981-1cfbbc137001")
-    identity = "tmdb:movie:157336"
     common = dict(original_title=None, overview="A revenant in the fog", release_year=2014,
                   rating=8.4, poster_url=url, backdrop_url=url, original_language="en")
-    items = [
-        PreparedMovie(id=stable_uuid(identity), external_id=identity, title="Interstellar",
-                      genres=["horror", "thriller"], imdb_id="tt0816692", content_type="movie", **common),
-        PreparedMovie(id=stable_uuid("tmdb:movie:77"), external_id="tmdb:movie:77", title="The Fog",
-                      genres=["horror", "mystery"], content_type="series", **common),
+    movie_id = uuid4()
+    rows = [
+        dict(id=str(movie_id), external_id="tmdb:157336", title="Interstellar", genres=["horror", "thriller"],
+             genre_names=["Horror", "Thriller"], imdb_id="tt0816692", **common),
+        dict(id=str(uuid4()), external_id="tmdb:77", title="The Fog", genres=["horror", "mystery"],
+             genre_names=["Horror", "Mystery"], imdb_id=None, **common),
     ]
-    path.write_text("\n".join(item.model_dump_json() for item in items), encoding="utf-8")
+    pq.write_table(pa.Table.from_pylist(rows), tmp_path / CATALOG_FILE)
     engine = create_engine(database_url)
     try:
         with Session(engine) as db:
@@ -254,24 +256,26 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
             session_id, _ = visitors.create()
             visitors.add_favorite(session_id, old_id)
             visitors.record(session_id, SearchRequest(query="previous"), 1)
-            legacy = film("tmdb:movie:77", title="The Fog", genres=["horror"])
+            legacy = PreparedMovie(**film("tmdb:movie:77", title="The Fog", genres=["horror"]).model_dump(), content_type="series")
             import_catalog(db, [legacy], [Genre(slug="horror", name="Ужасы")])
             visitors.add_favorite(session_id, legacy.id)
             before = catalog_snapshot(CatalogRepository(db), "full").revision
-            assert import_jsonl(db, path) == import_jsonl(db, path) == 2
+            movies, genres = read_catalog(tmp_path, "full")
+            assert import_catalog(db, movies, genres) == ImportStats(added=1, updated=1)
+            assert import_catalog(db, movies, genres) == ImportStats(unchanged=2)
             repository = CatalogRepository(db, tmp_path)
             snapshot = catalog_snapshot(repository, "full")
             assert before != snapshot.revision
             assert snapshot.revision == sha256(TypeAdapter(list[Movie]).dump_json(list(snapshot.movies))).hexdigest()
             assert all(type(item) is Movie for item in snapshot.movies)
             assert len(snapshot.movies) == 2
-            assert len(catalog_snapshot(repository, "demo").movies) == 5
+            assert {movie.id for movie in snapshot.movies} == {movie_id, legacy.id}
+            assert len(catalog_snapshot(repository, "demo").movies) == 6
             assert visitors.history(session_id)[0].request.query == "previous"
             favorites = {favorite.id: favorite for favorite in visitors.favorites(session_id)}
-            favorite = favorites[old_id]
-            assert favorite.external_id == "tmdb:157336"
+            assert favorites[old_id].external_id == "demo:interstellar"
             assert favorites[legacy.id].external_id == "tmdb:77"
-            assert favorite.genres == ["horror", "thriller"]
+            assert next(movie.genres for movie in snapshot.movies if movie.id == movie_id) == ["horror", "thriller"]
             response = SearchService(MockSearchEngine(snapshot), "mock").search(
                 SearchRequest(query="revenant"), repository
             )
@@ -280,7 +284,6 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
             assert response.results[0].movie.cached_backdrop_url == "/media/" + cache.name
             assert {hit.movie.content_type for hit in response.results} == {"movie", "series"}
             assert all(hit.movie_id == hit.movie.id for hit in response.results)
-            assert seed_demo(db) == ImportStats(added=1, unchanged=5)
             assert seed_demo(db) == ImportStats(unchanged=6)
             assert len(catalog_snapshot(repository, "demo").movies) == 6
             canonical = film("tmdb:77", title="Updated Fog", genres=["horror", "mystery"])
@@ -294,3 +297,38 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
     with TestClient(create_app(Settings(database_url=database_url, catalog_mode="demo", image_cache_dir=tmp_path))) as visitor:
         assert visitor.get(f"/media/{cache.name}").content == cache.read_bytes()
         assert visitor.get("/media/not-a-cache-key.jpg").status_code == 404
+
+
+def test_semantic_mode_uses_one_factory_and_hydrates_ranked_ids(database_url, tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from app.contracts import SearchResult
+
+    settings = Settings(database_url=database_url, catalog_mode="demo", search_engine="semantic",
+                        semantic_index_dir=tmp_path, semantic_device="cpu")
+    started = []
+
+    def build(snapshot, *, settings):
+        started.append(settings)
+        movie_id = next(movie.id for movie in snapshot.movies if movie.external_id == "demo:interstellar")
+
+        class EncoderSearch:
+            def search(self, query, top_k, filters):
+                assert query == "от самого края галактики" and top_k == 1 and filters.genres == ["sci-fi"]
+                return [SearchResult(movie_id=movie_id, score=0.73, rank=1)]
+
+        return EncoderSearch()
+
+    monkeypatch.setitem(sys.modules, "app.search.semantic", SimpleNamespace(build_search_engine=build))
+    body = {"query": "от самого края галактики", "top_k": 1, "filters": {"genres": ["sci-fi"]}}
+    with TestClient(create_app(settings)) as client:
+        for _ in range(2):
+            response = client.post("/api/v1/search", json=body)
+            assert response.status_code == 200
+            result = response.json()
+            assert result["algorithm"] == "semantic"
+            assert result["results"][0]["movie"]["external_id"] == "demo:interstellar"
+            assert result["results"][0]["score"] == 0.73
+        assert len(client.get("/api/v1/history").json()) == 2
+    assert started == [settings]

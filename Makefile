@@ -3,79 +3,88 @@
 COMPOSE ?= docker compose
 PYTHON ?= python3
 CSV_SOURCE ?= ../data/moviemovie-dataset.csv.csv
-CATALOG_DIR ?= $(CURDIR)/data/alternate
 IMAGE_LIMIT ?= 30
-DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.override.yml
-BACKEND_TEST_IMAGE ?= moviematch-backend-test
 
-.PHONY: start stop restart build down logs status migrate import prepare-data import-data cache-images test test-data help
+.PHONY: start dev stop restart build down logs status migrate import prepare-data cache-images test test-data semantic-index semantic-evaluate semantic-test help
 
 start:
-	$(DEV) up -d --wait --renew-anon-volumes
+	$(COMPOSE) up -d --wait
+
+dev:
+	$(COMPOSE) --profile dev up -d --wait
 
 stop:
-	$(DEV) stop
+	$(COMPOSE) --profile dev stop
 
 restart: stop
 	$(MAKE) start
 
 build:
-	$(DEV) build
+	$(COMPOSE) build
 
 down:
-	$(DEV) down
+	$(COMPOSE) --profile dev down
 
 logs:
-	$(DEV) logs -f $(SERVICE)
+	$(COMPOSE) --profile dev logs -f $(SERVICE)
 
 status:
-	$(DEV) ps -a
+	$(COMPOSE) --profile dev ps -a
 
 migrate:
-	$(DEV) up -d --wait db
-	$(DEV) run --rm --no-deps api alembic upgrade head
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --rm --no-deps api alembic upgrade head
 
 import: migrate
-	$(DEV) run --rm --no-deps api python -m app.db.seed
+	$(COMPOSE) run --rm --no-deps api python -m app.db.seed
 
 prepare-data:
-	cd backend && $(PYTHON) -m app.catalog.prepare --input "$(CSV_SOURCE)" --output "$(CATALOG_DIR)/catalog.jsonl"
-
-import-data: migrate
-	$(DEV) run --rm --no-deps -v "$(CATALOG_DIR):/app/data/alternate:ro" api python -m app.catalog.import_db /app/data/alternate/catalog.jsonl
+	cd backend && $(PYTHON) -m scripts.preprocess_movies --input "$(CSV_SOURCE)" $(PREPARE_ARGS)
 
 cache-images:
-	cd backend && $(PYTHON) -m app.catalog.cache_images "$(CATALOG_DIR)/catalog.jsonl" --directory ../data/images --limit $(IMAGE_LIMIT)
+	cd backend && $(PYTHON) -m app.catalog.cache_images --directory ../data/images --limit $(IMAGE_LIMIT)
 
-test: build
-	$(DEV) up -d --wait db
+test:
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) --profile test build backend-tests
 	@set -eu; \
 		test_db=moviematch_$$$$_test; \
-		$(DEV) exec -T db sh -ec 'createdb -U "$$POSTGRES_USER" "$$1"' sh "$$test_db"; \
-		cleanup() { $(DEV) exec -T db sh -ec 'dropdb -U "$$POSTGRES_USER" --if-exists "$$1"' sh "$$test_db"; }; \
+		$(COMPOSE) exec -T db sh -ec 'createdb -U "$$POSTGRES_USER" "$$1"' sh "$$test_db"; \
+		cleanup() { $(COMPOSE) exec -T db sh -ec 'dropdb -U "$$POSTGRES_USER" --if-exists "$$1"' sh "$$test_db"; }; \
 		trap cleanup EXIT; \
-		$(DEV) run --rm --no-deps -v "$(CURDIR)/frontend:/app/frontend:ro" api sh -ec 'export TEST_DATABASE_URL="$${DATABASE_URL%/*}/$$1"; python -m pytest --ignore=tests/test_preprocess_movies.py && python -m scripts.generate_types --check' sh "$$test_db"
-	$(DEV) run --rm --no-deps frontend npm run build -- --outDir /tmp/moviematch-dist --emptyOutDir
-	$(MAKE) test-data
+		$(COMPOSE) --profile test run --rm --no-deps -T backend-tests sh -ec 'export TEST_DATABASE_URL="$${DATABASE_URL%/*}/$$1"; python -m pytest --ignore=tests/test_transformer.py --ignore=tests/test_semantic_index.py && python -m scripts.generate_types --check' sh "$$test_db"
+	docker build --target web -f backend/Dockerfile .
 
 test-data:
-	docker build --target test -t $(BACKEND_TEST_IMAGE) -f backend/Dockerfile .
-	docker run --rm --network none $(BACKEND_TEST_IMAGE) python -m pytest tests/test_preprocess_movies.py
+	$(COMPOSE) --profile test build backend-tests
+	$(COMPOSE) --profile test run --rm --no-deps -T backend-tests python -m pytest tests/test_preprocess_movies.py
+
+semantic-index:
+	cd backend && $(PYTHON) -m scripts.build_semantic_index $(SEMANTIC_ARGS)
+
+semantic-evaluate:
+	cd backend && $(PYTHON) -m scripts.evaluate_semantic_search $(SEMANTIC_ARGS)
+
+semantic-test:
+	cd backend && $(PYTHON) -m pytest tests/test_transformer.py tests/test_semantic_index.py tests/test_semantic_search.py
 
 help:
 	@printf '%s\n' \
-		'make start             Запустить приложение в режиме разработки' \
+		'make start             Запустить E5, PostgreSQL и встроенный frontend' \
+		'make dev               Запустить Vite вместе с приложением' \
 		'make stop              Остановить контейнеры' \
 		'make restart           Остановить и запустить контейнеры' \
-		'make build             Пересобрать образы разработки' \
+		'make build             Пересобрать основной образ приложения' \
 		'make down              Удалить контейнеры и сеть, сохранив данные PostgreSQL' \
 		'make logs [SERVICE=api] Следить за журналом всех сервисов или выбранного сервиса' \
 		'make status            Показать состояние контейнеров' \
 		'make migrate           Применить миграции PostgreSQL' \
 		'make import            Применить миграции и импортировать выбранный каталог' \
-		'make prepare-data      Подготовить альтернативный каталог JSONL' \
-		'make import-data       Импортировать альтернативный каталог JSONL' \
+		'make prepare-data      Подготовить канонический каталог Parquet' \
 		'make cache-images      Предзагрузить ограниченное число изображений TMDB' \
 		'make test-data         Прогнать только тесты предобработки' \
 		'make test              Прогнать тесты с временной БД и собрать frontend' \
+		'make semantic-index    Построить индекс E5, параметры через SEMANTIC_ARGS' \
+		'make semantic-evaluate Сравнить E5 и поиск по словам' \
+		'make semantic-test     Прогнать тесты E5 и индекса' \
 		'make help              Показать эту справку'

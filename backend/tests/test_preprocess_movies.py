@@ -332,8 +332,7 @@ def test_default_export_and_protection_of_existing_details(tmp_path):
     result = preprocess(parse_args(args))
     assert result["retained_rows"] == 1 and result["rejected_rows"] == 1
     assert result["rejections_primary"] == {"tmdb_votes_below_minimum": 1}
-    files = {"genres.json", "movies_catalog.json", "movies_cleaned.parquet", "movies_nlp.jsonl",
-             "preprocessing_report.json"}
+    files = {"movies_cleaned.parquet", "preprocessing_report.json"}
     assert {path.name for path in directory.iterdir()} == files == set(result["output_sizes_bytes"])
     with_preview = preprocess(parse_args(args + ["--preview-size", "1"]))
     assert with_preview["output"]["preview_rows"] == 1

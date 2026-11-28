@@ -1,68 +1,67 @@
-# Подключение NLP-модуля
+# Семантический поиск и индекс E5
 
-Полный каталог и набор из трёх текстовых полей можно собрать из локального CSV. [Предобработка каталога TMDB и IMDb](data-preprocessing.md)
+Полный каталог и поисковые поля E5 читаются из `movies_cleaned.parquet`. [Предобработка каталога TMDB и IMDb](data-preprocessing.md)
 
-## Токенизация и обучение Skip-gram
+## Построение индекса
 
-Этот этап использует готовый `data/processed/movies_nlp.jsonl`. По умолчанию берётся `nlp_text`, где объединены сюжет и метаданные. Для обучения по сюжетам отдельно укажите `--text-field nlp_plot_text` и другой `--output-dir`. Без `--limit-movies` используются все фильмы. [Предобработка исходного каталога](data-preprocessing.md)
+E5 кодирует запросы и фильмы собственным токенизатором и предобученными весами. `SentenceTransformer` применяет префиксы `query:` и `passage:` через обёртку проекта. Модель использует маску внимания, mean pooling и максимальную длину 512 токенов. Индекс хранит нормализованные векторы `float32` размерности 384. [Карточка закреплённой модели](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)
 
-### Запуск в PowerShell
-
-Из корня проекта создайте окружение. Пример использует Python 3.14 и сборку PyTorch для CUDA 13.0. Для другого драйвера или версии Python выберите подходящую сборку в инструкции PyTorch. CPU можно явно выбрать флагом `--device cpu`. [Установка PyTorch](https://pytorch.org/get-started/locally/)
+Из корня проекта активируйте окружение с PyTorch. Для Windows и установленного CUDA-окружения первый шаг можно пропустить. Свежая среда Python 3.14 с CUDA 13.0 использует эту установку.
 
 ```powershell
 py -3.14 -m venv .venv
-$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-& $python -m pip install torch --index-url https://download.pytorch.org/whl/cu130
-& $python -m pip install -r .\backend\requirements-ml.txt pytest
-& $python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $py -m pip install 'torch==2.14.1+cu130' --index-url https://download.pytorch.org/whl/cu130
+& $py -m pip install -r .\backend\requirements-dev.txt -r .\backend\requirements-ml.txt
+$env:HF_HOME = Join-Path (Get-Location) 'data\huggingface'
+$env:OMP_NUM_THREADS = '4'
+$env:OPENBLAS_NUM_THREADS = '2'
 Push-Location .\backend
-& $python -m scripts.prepare_nlp_dataset
-& $python -m scripts.train_embeddings --device cuda
-& $python -m scripts.inspect_embeddings --compare space astronaut --compare detective murder --output ..\data\nlp\embedding_inspection.json
-& $python -m pytest tests/test_tokenizer.py tests/test_nlp_dataset.py tests/test_embeddings.py
-Pop-Location
+try {
+    & $py -m scripts.build_semantic_index --device cuda --batch-size 128 --download-model
+    & $py -m scripts.build_semantic_index --check
+} finally { Pop-Location }
 ```
 
-Если системный launcher выбирает неисправную установку, замените первую команду вызовом исправного CPython по абсолютному пути. На проверенном компьютере это `& 'C:\Python314\python.exe' -m venv .venv`.
-
-`--device auto` выбирает CUDA при наличии. Начальные настройки обучения включают 128 измерений, окно 5, 5 отрицательных контекстов, батч 2 048 пар, скорость обучения `0.003`, 5 эпох, 0 загрузочных процессов и seed `42`. Для небольшого прогона используйте отдельную выходную папку, `--limit-movies` при подготовке и `--max-steps` при обучении.
-
-Для продолжения из той же папки запустите команду ниже из `backend`. Если меняли настройки, повторите их, включая `--num-workers`, `--subsample` и тип устройства. `--epochs` задаёт общее целевое число эпох. `Ctrl+C` сохраняет состояние после текущего батча. При сбое процесса доступен последний записанный `checkpoint.pt`. По умолчанию он обновляется каждые 1 000 шагов и в конце каждой эпохи. При продолжении внутри эпохи генератор пар воспроизводит её порядок и пропускает уже обработанные батчи. На CPU возобновление проверено с точным совпадением весов. Для CUDA точное совпадение между драйверами и версиями PyTorch не гарантируется.
+Первый запуск загружает веса `intfloat/multilingual-e5-small` ревизии `614241f622f53c4eeff9890bdc4f31cfecc418b3` в постоянный `HF_HOME`. После этого можно убрать `--download-model` и выставить `$env:HF_HUB_OFFLINE = '1'`. `--device auto` выбирает CUDA при наличии. При необходимости индекс можно построить с `--device cpu`.
 
 ```powershell
-& $python -m scripts.train_embeddings --resume --device cuda --epochs 5
+# Из backend. Smoke-тест отдельно от рабочего индекса.
+& $py -m scripts.build_semantic_index --device cpu --limit-movies 128 --output-dir ..\data\nlp\e5-smoke
+& $py -m scripts.build_semantic_index --check --limit-movies 128 --output-dir ..\data\nlp\e5-smoke
+
+# После прерывания сохраните параметры исходного запуска.
+& $py -m scripts.build_semantic_index --device cuda --batch-size 128 --resume
+
+# После изменения Parquet обновите импорт и индекс.
+& $py -m scripts.build_semantic_index --device cuda --batch-size 128 --force
 ```
 
-### Словарь, батчи и обучение
+Индекс читается из `data/nlp/e5`. В `movie_ids.json` порядок UUID соответствует строкам `movie_embeddings.npy`, а `index_manifest.json` хранит SHA‑256 файлов и ревизию каталога. Текст из Parquet включает название, сюжет, отличающееся оригинальное название, слоган, жанры, ключевые слова, режиссёров и первых пять актёров. При обрыве продолжение использует проверенный префикс из `.e5.build`. `--force` публикует замену только после проверки новой матрицы. Параметры `--input`, `--model-revision`, `--max-seq-length` и размер батча должны совпадать при возобновлении.
 
-- Токенизатор нормализует Unicode в NFC, по умолчанию приводит буквы к нижнему регистру и разделяет слова по пробелам и пунктуации. Внутренние апострофы и дефисы сохраняются, десятичные числа обрабатываются как один токен. `не` и `don't` остаются в тексте. Исходный JSONL используется для чтения.
-- Словарь сортируется по убыванию частоты, при равенстве — по Unicode-лексикографическому порядку. По умолчанию порог частоты равен 5, предел в 50 000 включает `[PAD]=0`, `[UNK]=1`, `[BOS]=2`, `[EOS]=3`, `[MASK]=4`. Частоты словаря относятся к исходным лексическим токенам, поэтому у специальных токенов в JSON стоит ноль. Отчёт содержит фактическое число `[UNK]` после кодирования и отмечает долю от 5% для ручного просмотра.
-- `tokenized_movies.parquet` хранит `id`, `external_id`, `title`, полный список `token_ids` и его длину `token_count`, включая `[BOS]` и `[EOS]`. `TokenizedMovies` подгружает группы строк, `collate_fn` обрезает последовательности до 256 позиций, сохраняет оба граничных токена и дополняет батч до его максимальной длины. `input_ids` и `attention_mask` имеют тип `torch.long` и форму `[B, L]`. Маска равна 1 на токенах и 0 на padding.
-- Для Skip-gram пара состоит из центрального и соседнего токена в радиусе окна внутри одного фильма. Специальные токены исключаются. Перед формированием пар можно проредить частые слова. Используемый по умолчанию порог `--subsample 0.0001` уменьшает доминирование частых слов. `--subsample 0` оставляет все лексические токены. Все фильмы входят в токенизированный корпус, а прореживание применяется только при обучении. Пары перемешиваются по одной группе Parquet за раз. Загрузочные процессы получают непересекающиеся группы.
-- Для каждого положительного контекста выбираются `K` отрицательных токенов весом `frequency^0.75`. Текущий положительный токен и специальные токены исключаются. У модели две матрицы `nn.Embedding` формы `[V, D]`. Числовой ID выбирает строку матрицы. Входы имеют формы `[B]`, `[B]` и `[B, K]`, скалярные произведения дают оценки `[B]` и `[B, K]`. Потеря для пары — `-log σ(s_pos) - Σ log σ(-s_neg)`. В батче считается среднее. Autograd вычисляет градиенты для затронутых строк, а SparseAdam обновляет их. Строка `[PAD]` остаётся нулевой. [Документация SparseAdam](https://docs.pytorch.org/docs/stable/generated/torch.optim.SparseAdam.html) · [Документация nn.Embedding](https://docs.pytorch.org/docs/stable/generated/torch.nn.Embedding.html)
-- `data/nlp/vocabulary.json` содержит настройки, токены, ID и частоты. `tokenization_report.json` содержит статистику и SHA‑256. `embeddings.pt` содержит матрицу центральных токенов `float32` и контрольную сумму словаря. `checkpoint.pt` сохраняет обе матрицы, состояния оптимизатора и генератора отрицательных примеров. `training_report.json` содержит историю loss и статус прогона. Диагностика `inspect_embeddings` считает cosine similarity и соседей среди лексических токенов. Эти артефакты находятся под игнорируемым каталогом `data/`.
+## Обновление индекса
 
-### Загрузка весов для будущего энкодера
+Для существующего каталога проверьте его индекс через `python -m scripts.build_semantic_index --check` из `backend`. При изменении Parquet остановите API, импортируйте обновлённый Parquet, обновите индекс с `--force`, затем выполните `docker compose up -d --wait api`. Импорт и индекс используют один файл Parquet. При наличии строк с прежними UUID экспортируйте снимок базы и передайте его в `--existing-catalog` при предобработке, чтобы UUID нового Parquet совпали с PostgreSQL. [Импорт и идентичность](data-preprocessing.md#импорт-в-postgresql)
 
-```python
-from pathlib import Path
+При штатном запуске `docker compose up -d --wait` FastAPI загружает индекс и модель с диска на CPU. При несовпадении UUID или ревизии запуск завершается с сообщением о причине. Для нестандартных путей в Compose укажите `E5_INDEX_PATH` и `E5_HF_CACHE`, а при нативном запуске задайте `DATABASE_URL`, `HF_HOME`, `SEMANTIC_INDEX_DIR` и `HF_HUB_OFFLINE=1` перед `python -m uvicorn app.main:app` из `backend`.
 
-from app.nlp.dataset import collate_fn
-from app.nlp.embeddings import load_embedding_layer
+### Оценка и тесты
 
-tokenizer, embedding = load_embedding_layer(Path("../data/nlp"), freeze=False)
-batch = collate_fn([{"token_ids": tokenizer.encode("A crew travels through space.")}])
-vectors = embedding(batch["input_ids"])
-assert vectors.shape == (*batch["input_ids"].shape, embedding.embedding_dim)
+```powershell
+# Из backend, в том же окружении.
+& $py -m scripts.evaluate_semantic_search --device cpu --output ..\data\evaluation\semantic_report.json
+& $py -m pytest tests/test_transformer.py tests/test_semantic_index.py tests/test_semantic_search.py
+$env:E5_REAL_SMOKE = '1'
+& $py -m pytest tests/test_transformer.py
+Remove-Item Env:E5_REAL_SMOKE
 ```
 
-Загрузчик проверяет SHA‑256 словаря, размерность и тип весов. Внутри используется `nn.Embedding.from_pretrained(..., freeze=False, padding_idx=0)`, поэтому веса могут дообучаться. Токены `[BOS]`, `[EOS]` и `[MASK]` в Skip-gram содержательного обучения не получают. Косинусные соседи — диагностика статических токенов. Падение loss не измеряет качество поиска по фильмам. Англоязычный корпус сам по себе не выравнивает русский и английский словари.
+Оценка использует 32 независимо размеченных запроса и сверяет эталонные UUID с каталогом. Отчёт содержит HitRate, Recall, MRR, nDCG, среднюю задержку, P50, P95 и результаты каждого запроса. Время включает кодирование запроса и ранжирование после одного прогрева. HTTP и PostgreSQL в этот замер не входят. Разметка неполная. Для точных ограничений по жанру, году, языку и рейтингу используйте структурированные фильтры. Косинусная оценка показывает близость текстов. Её шкала отличается от вероятности.
 
 ## Будущая интеграция поискового адаптера
 
 1. Добавляйте фабрики и алгоритмы в `backend/app/nlp/`. Импортируйте `Movie`, `SearchRequest`, `SearchFilters` и `SearchResult` из `app.contracts`; `CatalogSnapshot`, `SearchEngine`, `SearchUnavailable` и `matches_filters` из `app.search.engine`.
-2. Установите основные и тестовые зависимости. Для PyTorch-реализаций установите `requirements-ml.txt`. `requirements-search-baselines.txt` нужен только для будущих сравнений с scikit-learn и Sentence Transformers. Для автономной разработки PostgreSQL не требуется.
+2. Установите основные и тестовые зависимости. Для PyTorch-реализаций установите `requirements-ml.txt`. Для автономной разработки PostgreSQL не требуется.
 3. Используйте `app/data/movies.json` и валидируйте через `TypeAdapter(list[Movie]).validate_json(...)`. Согласуйте поля выбранного источника по [контракту](contracts.md). `python -m scripts.export_catalog` экспортирует точный снимок для текущего `CATALOG_MODE`. Поля изображений и тема результата доступны в HTTP-ответах, а данные снимка по-прежнему соответствуют `Movie`.
 4. Напишите фабрику `build(catalog: CatalogSnapshot) -> SearchEngine`. Реализуйте `search(query, top_k=10, filters=None)`. Валидируйте прямые вызовы через `SearchRequest`. Фильтруйте до top_k, сортируйте по `(-score, movie_id)`, следите за уникальностью UUID и нумеруйте позиции с 1.
 5. Напишите тесты по образцу `tests/test_search.py` и прогоните `python -m pytest tests/test_search.py` из `backend`. Проверьте отдельно ваш адаптер с неоднозначными баллами, неизвестными полями каталога, фильтрами и несовпадающей ревизией индекса. Храните численные оценки качества отдельно от HTTP-контракта.

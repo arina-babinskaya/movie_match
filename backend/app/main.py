@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
@@ -32,16 +33,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(config.sqlalchemy_url(), pool_pre_ping=True)
         try:
-            started = perf_counter()
-            with Session(engine) as db:
-                snapshot = catalog_snapshot(CatalogRepository(db), config.catalog_mode)
-            name = config.search_engine
-            loaded = perf_counter()
-            app.state.search = SearchService(load_factory(name)(snapshot), name)
+            name = config.search_engine or ("mock" if config.catalog_mode == "demo" else "semantic")
+
+            def create_search() -> SearchService:
+                started = perf_counter()
+                with Session(engine) as db:
+                    snapshot = catalog_snapshot(CatalogRepository(db), config.catalog_mode)
+                loaded = perf_counter()
+                search = SearchService(load_factory(name, config)(snapshot), name)
+                logger.info("Catalog %s: %d movies, snapshot %.2fs, %s index %.2fs", config.catalog_mode,
+                            len(snapshot.movies), loaded - started, name, perf_counter() - loaded)
+                return search
+
+            app.state.search = await run_in_threadpool(create_search)
             app.state.sessions = sessionmaker(engine)
-            logger.info("Catalog %s: %d movies, snapshot %.2fs, %s index %.2fs", config.catalog_mode,
-                        len(snapshot.movies), loaded - started, name, perf_counter() - loaded)
-            del snapshot
             yield
         finally:
             engine.dispose()

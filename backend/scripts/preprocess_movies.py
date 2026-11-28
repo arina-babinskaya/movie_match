@@ -18,7 +18,7 @@ from scripts.movie_images import IMAGE_REPORT_HEADER, ImageValidator
 from scripts.movie_metadata import GENRES, clean_text, normalize
 from scripts.movie_outputs import EXTENDED_FILES, OUTPUT_FILES, existing_ids, export_movies, json_text, write_json
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 THRESHOLDS = (0, 10, 25, 50, 100, 200)
 BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent

@@ -13,15 +13,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.catalog.genres import GENRE_NAMES
 from app.catalog.identity import MOVIE_NAMESPACE
-from app.catalog.prepare import PreparedMovie
+from app.catalog.parquet import CATALOG_FILE, MOVIE_COLUMNS, PROCESSED, PreparedMovie, movie_from_row, parquet_rows
 from app.config import CATALOG_PREFIXES, CatalogMode, Settings
 from app.contracts import Genre, Movie
 from app.db.models import GenreRow, MovieGenre, MovieRow
 from app.db.repositories import CATALOG_WRITE_LOCK, adopt_legacy_ids
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-PROCESSED = Path(__file__).resolve().parents[3] / "data" / "processed"
 BATCH_SIZE = 500
 MOVIE_FIELDS = set(Movie.model_fields) - {"id", "external_id", "genres"}
 METADATA_FIELDS = {"backdrop_url", "content_type", "imdb_id"}
@@ -36,18 +36,37 @@ class ImportStats:
 
 
 def read_catalog(directory: Path, mode: CatalogMode) -> tuple[list[Movie], list[Genre]]:
-    filename = "movies_catalog.json" if mode == "full" else "movies.json"
-    movie_path, genre_path = directory / filename, directory / "genres.json"
-    if not movie_path.is_file() or not genre_path.is_file():
-        raise ValueError(f"Catalog files required in {directory}: {filename} and genres.json. "
-                         "Run python -m scripts.preprocess_movies or reuse the prepared catalog before importing.")
-    genres = TypeAdapter(list[Genre]).validate_json(genre_path.read_bytes())
-    movies = TypeAdapter(list[Movie]).validate_json(movie_path.read_bytes())
+    if mode == "full":
+        movie_path = directory / CATALOG_FILE
+        if not movie_path.is_file():
+            raise ValueError(f"Missing prepared catalog: {movie_path}. Run python -m scripts.preprocess_movies "
+                             "or reuse the prepared Parquet catalog before importing.")
+        movies, names, conflicts = [], {}, 0
+        for row in parquet_rows(movie_path, (*MOVIE_COLUMNS, "genre_names", "backdrop_url", "imdb_id")):
+            try:
+                movie = movie_from_row(row)
+            except ValidationError:
+                # The preprocessor keeps contract conflicts in Parquet for diagnostics.
+                conflicts += 1
+                continue
+            movies.append(PreparedMovie(**movie.model_dump(), backdrop_url=row["backdrop_url"], imdb_id=row["imdb_id"]))
+            labels = row["genre_names"]
+            if not isinstance(labels, list) or len(labels) != len(movie.genres):
+                raise ValueError(f"Genre labels do not match slugs for {movie.external_id}")
+            for slug, name in zip(movie.genres, labels, strict=True):
+                names.setdefault(slug, GENRE_NAMES.get(slug, name))
+        if conflicts:
+            LOGGER.warning("Skipped %s catalog rows incompatible with the Movie contract", conflicts)
+        genres = [Genre(slug=slug, name=name) for slug, name in sorted(names.items())]
+    else:
+        movie_path = directory / "movies.json"
+        genres = TypeAdapter(list[Genre]).validate_json((directory / "genres.json").read_bytes())
+        movies = TypeAdapter(list[Movie]).validate_json(movie_path.read_bytes())
     if not movies:
         raise ValueError(f"Catalog contains no movies: {movie_path}")
     slugs = {genre.slug for genre in genres}
     if len(slugs) != len(genres) or any(not genre.name.strip() or len(genre.name) > 100 for genre in genres):
-        raise ValueError(f"Catalog contains duplicated genre slugs or invalid genre names: {genre_path}")
+        raise ValueError(f"Catalog contains duplicated genre slugs or invalid genre names: {directory}")
     if len({movie.id for movie in movies}) != len(movies) or len({movie.external_id for movie in movies}) != len(movies):
         raise ValueError(f"Catalog contains duplicated movie identifiers: {movie_path}")
     for movie in movies:
@@ -58,29 +77,6 @@ def read_catalog(directory: Path, mode: CatalogMode) -> tuple[list[Movie], list[
         if not set(movie.genres).issubset(slugs):
             raise ValueError(f"Unrecognized genre for {movie.external_id}")
     return movies, genres
-
-
-def attach_parquet_metadata(movies: list[Movie], path: Path) -> list[Movie]:
-    """Attach metadata from the matching prepared catalog without rewriting its files."""
-    try:
-        from pyarrow.parquet import ParquetFile
-    except ImportError as error:
-        raise ValueError("Install requirements-data.txt to read --metadata-parquet") from error
-    by_external_id = {movie.external_id: movie for movie in movies}
-    enriched = {}
-    columns = ["id", "external_id", "backdrop_url", "imdb_id"]
-    for batch in ParquetFile(path).iter_batches(columns=columns):
-        for row in batch.to_pylist():
-            external_id = row["external_id"]
-            movie = by_external_id.get(external_id)
-            if movie is None or str(movie.id) != str(row["id"]) or external_id in enriched:
-                raise ValueError("The Parquet metadata and JSON catalog do not match by external ID and UUID")
-            enriched[external_id] = PreparedMovie(
-                **movie.model_dump(), backdrop_url=row["backdrop_url"], content_type="movie", imdb_id=row["imdb_id"],
-            )
-    if len(enriched) != len(movies):
-        raise ValueError("The Parquet metadata does not cover the full JSON catalog")
-    return [enriched[movie.external_id] for movie in movies]
 
 
 def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> ImportStats:
@@ -120,6 +116,8 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
             fields.update({field: existing._mapping[field] if existing else None for field in METADATA_FIELDS})
             if isinstance(movie, PreparedMovie):
                 fields.update(movie.model_dump(include=METADATA_FIELDS, exclude_none=True))
+                if fields["content_type"] is None:
+                    fields["content_type"] = "movie"
             if existing is None or any(existing._mapping[key] != value for key, value in fields.items()):
                 movie_id = uuid5(MOVIE_NAMESPACE, movie.external_id) if movie.id in adopted else movie.id
                 payload.append(dict(fields, id=existing.id if existing else movie_id, external_id=movie.external_id))
@@ -162,16 +160,11 @@ def main() -> None:
     settings = Settings()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", choices=tuple(CATALOG_PREFIXES), default=settings.catalog_mode)
-    parser.add_argument("--input-dir", type=Path, help="directory with catalog JSON files")
-    parser.add_argument("--metadata-parquet", type=Path, help="matching prepared Parquet for movie image and IMDb metadata")
+    parser.add_argument("--input-dir", type=Path, help="directory with the full Parquet catalog or demo JSON fixtures")
     args = parser.parse_args()
     directory = args.input_dir or (PROCESSED if args.catalog == "full" else DATA)
     try:
         movies, genres = read_catalog(directory, args.catalog)
-        if args.metadata_parquet is not None:
-            if args.catalog != "full":
-                parser.error("--metadata-parquet requires the full catalog")
-            movies = attach_parquet_metadata(movies, args.metadata_parquet)
         engine = create_engine(settings.sqlalchemy_url())
         try:
             with Session(engine) as db, db.begin():

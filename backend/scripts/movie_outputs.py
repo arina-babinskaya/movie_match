@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 from pydantic import TypeAdapter, ValidationError
 
 from app.catalog.identity import MOVIE_NAMESPACE as NAMESPACE
+from app.catalog.parquet import CATALOG_FILE, MOVIE_COLUMNS, movie_from_row
 from app.contracts import Genre, Movie
 from scripts.movie_dataset_profile import OVERVIEW_BINS, RUNTIME_BINS, VOTES_BINS, bucket
 from scripts.movie_dedup import Candidate
@@ -40,10 +41,10 @@ SCHEMA = pa.schema([
 EXTENDED_FILES = frozenset({
     "movies_cleaned.csv", "preprocessing_report.md", "external_id_conflicts.jsonl", "metadata_review.jsonl",
     "source_profile.json", "image_validation_report.csv", "preview.xlsx", "rejected_movies.csv",
+    "movies_nlp.jsonl", "movies_catalog.json", "genres.json",
 })
 OUTPUT_FILES = EXTENDED_FILES | {
-    "movies_cleaned.parquet", "movies_nlp.jsonl", "movies_catalog.json", "genres.json",
-    "contract_conflicts.jsonl", "preprocessing_report.json",
+    CATALOG_FILE, "contract_conflicts.jsonl", "preprocessing_report.json",
 }
 
 
@@ -166,18 +167,17 @@ def export_movies(directory: Path, candidates: list[Candidate], ids: dict[str, U
     accepted = preserved_ids = 0
     candidates.sort(key=lambda candidate: candidate.movie["tmdb_id"])
     with ExitStack() as stack:
-        csv_output = None
+        csv_output = nlp = compatible = None
         if extended_export:
             csv_stream = stack.enter_context((directory / "movies_cleaned.csv").open("w", encoding="utf-8-sig", newline=""))
             csv_output = csv.writer(csv_stream)
             csv_output.writerow(SCHEMA.names)
-        parquet = stack.enter_context(pq.ParquetWriter(directory / "movies_cleaned.parquet", SCHEMA, compression="zstd"))
-        nlp = stack.enter_context((directory / "movies_nlp.jsonl").open("w", encoding="utf-8", newline="\n"))
-        compatible = stack.enter_context((directory / "movies_catalog.json").open("w", encoding="utf-8", newline="\n"))
+            nlp = stack.enter_context((directory / "movies_nlp.jsonl").open("w", encoding="utf-8", newline="\n"))
+            compatible = stack.enter_context((directory / "movies_catalog.json").open("w", encoding="utf-8", newline="\n"))
+            compatible.write("[\n")
+        parquet = stack.enter_context(pq.ParquetWriter(directory / CATALOG_FILE, SCHEMA, compression="zstd"))
         conflicts = stack.enter_context((directory / "contract_conflicts.jsonl").open("w", encoding="utf-8", newline="\n"))
-        compatible.write("[\n")
         group: list[dict] = []
-        movie_fields = tuple(Movie.model_fields)
         for candidate in candidates:
             movie = candidate.movie
             external = f"tmdb:{movie['tmdb_id']}"
@@ -189,21 +189,22 @@ def export_movies(directory: Path, candidates: list[Candidate], ids: dict[str, U
             movie.update(id=str(assigned), external_id=external, **nlp_fields(movie))
             if not set(movie["genres"]).issubset(genre_names):
                 raise ValueError(f"Missing canonical genre for {external}")
-            projected = {field: movie[field] for field in movie_fields}
             try:
-                contract = Movie.model_validate(projected)
+                contract = movie_from_row(movie)
             except ValidationError as error:
                 conflicts.write(json_text({"id": str(assigned), "external_id": external, "source_row": movie["source_row"],
                                            "errors": error.errors(include_context=False, include_input=False),
-                                           "projection": projected}) + "\n")
+                                           "projection": {field: movie[field] for field in MOVIE_COLUMNS}}) + "\n")
             else:
-                if accepted:
-                    compatible.write(",\n")
-                compatible.write(contract.model_dump_json())
+                if compatible is not None:
+                    if accepted:
+                        compatible.write(",\n")
+                    compatible.write(contract.model_dump_json())
                 accepted += 1
             if csv_output is not None:
                 csv_output.writerow([json_text(movie[field]) if field in LISTS else movie[field] for field in SCHEMA.names])
-            nlp.write(json_text({field: movie[field] for field in NLP_COLUMNS}) + "\n")
+            if nlp is not None:
+                nlp.write(json_text({field: movie[field] for field in NLP_COLUMNS}) + "\n")
             profile.observe(movie)
             group.append(movie)
             if len(group) == 2_048:
@@ -211,15 +212,19 @@ def export_movies(directory: Path, candidates: list[Candidate], ids: dict[str, U
                 group.clear()
         if group:
             parquet.write_table(pa.Table.from_pylist(group, schema=SCHEMA))
-        compatible.write("\n]\n")
+        if compatible is not None:
+            compatible.write("\n]\n")
 
-    catalog = MOVIES.validate_json((directory / "movies_catalog.json").read_bytes())
-    if len(catalog) != accepted or len({movie.id for movie in catalog}) != accepted:
-        raise ValueError("Movie contract export failed count or uniqueness check")
+    if pq.read_metadata(directory / CATALOG_FILE).num_rows != len(candidates):
+        raise ValueError("Parquet export failed the retained row count check")
     if not extended_export and accepted == len(candidates):
         (directory / "contract_conflicts.jsonl").unlink()
     genre_catalog = GENRE_CONTRACT.validate_python([{"slug": slug, "name": name} for slug, name in sorted(genre_names.items())])
-    write_json(directory / "genres.json", [genre.model_dump() for genre in genre_catalog])
+    if extended_export:
+        catalog = MOVIES.validate_json((directory / "movies_catalog.json").read_bytes())
+        if len(catalog) != accepted or len({movie.id for movie in catalog}) != accepted:
+            raise ValueError("Movie contract export failed count or uniqueness check")
+        write_json(directory / "genres.json", [genre.model_dump() for genre in genre_catalog])
     preview_count = truncations = 0
     if preview_size is not None:
         rows = preview_movies(candidates, preview_size, seed)

@@ -1,0 +1,26 @@
+"""Export the exact catalog shape consumed by search factories."""
+import json
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.db.repositories import CatalogRepository
+from app.services import catalog_snapshot
+
+
+def main() -> None:
+    engine = create_engine(Settings().sqlalchemy_url())
+    try:
+        with Session(engine) as db:
+            snapshot = catalog_snapshot(CatalogRepository(db))
+        print(json.dumps({
+            "revision": snapshot.revision,
+            "movies": [movie.model_dump(mode="json") for movie in snapshot.movies],
+        }, ensure_ascii=False, indent=2))
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137001", "external_id": "demo:interstellar",
+    "title": "Интерстеллар", "original_title": "Interstellar",
+    "overview": "Космос становится последней надеждой человечества. Пилот и команда учёных отправляются сквозь червоточину, чтобы найти новый дом.",
+    "genres": ["adventure", "drama", "sci-fi"], "release_year": 2014, "rating": 8.7,
+    "poster_url": null, "original_language": "en"
+  },
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137002", "external_id": "demo:arrival",
+    "title": "Прибытие", "original_title": "Arrival",
+    "overview": "Лингвист пытается понять язык пришельцев. Первый контакт и загадки времени меняют её представление о собственной жизни.",
+    "genres": ["drama", "mystery", "sci-fi"], "release_year": 2016, "rating": 7.9,
+    "poster_url": null, "original_language": "en"
+  },
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137003", "external_id": "demo:spirited-away",
+    "title": "Унесённые призраками", "original_title": "千と千尋の神隠し",
+    "overview": "Девочка открывает волшебный мир духов и устраивается работать в купальне, чтобы вернуть родителей домой.",
+    "genres": ["adventure", "animation", "fantasy"], "release_year": 2001, "rating": 8.6,
+    "poster_url": null, "original_language": "ja"
+  },
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137004", "external_id": "demo:before-sunrise",
+    "title": "Перед рассветом", "original_title": "Before Sunrise",
+    "overview": "Двое незнакомцев встречаются в поезде. Ночной город становится фоном для тихих разговоров о любви и случайных встречах.",
+    "genres": ["drama", "romance"], "release_year": 1995, "rating": 8.1,
+    "poster_url": null, "original_language": "en"
+  },
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137005", "external_id": "demo:stalker",
+    "title": "Сталкер", "original_title": null,
+    "overview": "Проводник ведёт писателя и учёного в Зону. Путешествие к комнате, исполняющей желания, превращается в размышление о вере.",
+    "genres": ["drama", "mystery", "sci-fi"], "release_year": 1979, "rating": null,
+    "poster_url": null, "original_language": "ru"
+  },
+  {
+    "id": "8fd27601-f87b-4a5c-b981-1cfbbc137006", "external_id": "demo:wall-e",
+    "title": "ВАЛЛ·И", "original_title": "WALL·E",
+    "overview": "Одинокий робот на опустевшей Земле встречает Еву. Их нежная история переносится в космос, где люди давно забыли о доме.",
+    "genres": ["adventure", "animation", "sci-fi"], "release_year": 2008, "rating": 8.4,
+    "poster_url": null, "original_language": "en"
+  }
+]

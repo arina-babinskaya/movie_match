@@ -1,0 +1,9 @@
+[
+  {"slug":"adventure","name":"Приключения"},
+  {"slug":"animation","name":"Анимация"},
+  {"slug":"drama","name":"Драма"},
+  {"slug":"fantasy","name":"Фэнтези"},
+  {"slug":"mystery","name":"Детектив"},
+  {"slug":"romance","name":"Мелодрама"},
+  {"slug":"sci-fi","name":"Фантастика"}
+]

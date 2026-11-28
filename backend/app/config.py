@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     catalog_mode: CatalogMode = "full"
     search_rate_limit: int = Field(default=30, ge=1, le=1000)
     static_dir: Path | None = None
+    image_cache_dir: Path | None = None
 
     def sqlalchemy_url(self) -> str:
         url = self.database_url

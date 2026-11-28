@@ -24,14 +24,17 @@ services:
       SEARCH_ENGINE: ${SEARCH_ENGINE:-mock}
       CATALOG_MODE: ${CATALOG_MODE:-full}
       SEARCH_RATE_LIMIT: ${SEARCH_RATE_LIMIT:-30}
+      IMAGE_CACHE_DIR: /app/data/images
     volumes:
       - ./data/processed:/app/data/processed:ro
+      - ./data/images:/app/data/images:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
+      start_period: 120s
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 3s
       timeout: 3s

@@ -5,10 +5,15 @@ import {
   Badge, Button, EmptyState, ErrorState, FavoriteButton, Filter, Header,
   MovieCard, Poster, SearchInput, Skeleton, movieLanguage,
 } from './components'
-import type { HistoryEntry, Movie, SearchFilters, SearchRequest, SearchResponse } from './contracts.generated'
+import type { CatalogMovie, HistoryEntry, SearchFilters, SearchRequest, SearchResponse, ThemeDecision } from './contracts.generated'
+import { searchTheme, ThemeDecoration, ThemeLabel } from './themes/SearchTheme'
 
 type Resource<T> = { data: T; error?: never } | { data?: never; error: string } | null
-type SearchState = { request: SearchRequest; resource: Resource<SearchResponse> }
+type SearchState = {
+  request: SearchRequest
+  resource: Resource<SearchResponse>
+  theme: ThemeDecision | null
+}
 
 function message(error: unknown) {
   return error instanceof Error && !(error instanceof TypeError) ? error.message : 'Не удалось связаться с сервисом.'
@@ -78,12 +83,12 @@ export function App() {
     searchController.current?.abort()
     const controller = new AbortController()
     searchController.current = controller
-    setSearch({ request, resource: null })
+    setSearch(previous => ({ request, resource: null, theme: previous?.theme ?? null }))
     try {
       const data = await api.search(request, controller.signal)
-      if (!controller.signal.aborted) setSearch({ request, resource: { data } })
+      if (!controller.signal.aborted) setSearch({ request, resource: { data }, theme: data.theme ?? null })
     } catch (error) {
-      if (!controller.signal.aborted) setSearch({ request, resource: { error: message(error) } })
+      if (!controller.signal.aborted) setSearch({ request, resource: { error: message(error) }, theme: null })
     }
   }
 
@@ -98,7 +103,7 @@ export function App() {
     void runSearch(entry.request)
   }
 
-  async function toggleFavorite(movie: Movie) {
+  async function toggleFavorite(movie: CatalogMovie) {
     const current = favorites.resource?.data
     if (!current || pending) return
     setPending(movie.id)
@@ -132,7 +137,7 @@ export function App() {
     }
   }
 
-  function grid(movies: Movie[]) {
+  function grid(movies: CatalogMovie[]) {
     return <div className="movie-grid">{movies.map(movie =>
       <MovieCard key={movie.id} movie={movie} genreNames={genreNames} saved={saved.has(movie.id)}
         pending={!!pending || !favorites.resource?.data} toggle={() => void toggleFavorite(movie)} />,
@@ -144,38 +149,49 @@ export function App() {
   const activeFilterCount = (applied?.genres?.length ?? 0) +
     [applied?.year_from, applied?.year_to, applied?.min_rating, applied?.original_language]
       .filter(value => value != null).length
+  const theme = searchTheme(search?.theme?.theme_id)
+  const detectedGenre = searchResults?.theme?.detected_genre
+  const filter = <Filter genres={genres.resource?.data ?? []} value={filters} setValue={setFilters}
+    onApply={submit} loading={loading || !query.trim()} activeCount={activeFilterCount} />
   const historyEntries = history.resource?.data
   const favoriteMovies = favorites.resource?.data
   const movie = detail.resource?.data
 
-  return <div className={`app-shell ${home && !search ? 'is-initial' : ''}`}>
+  return <div className="app-shell">
     <Header route={route} />
-    <main ref={main} tabIndex={-1} className={home && !search ? 'home-initial' : 'page'}>
+    <main ref={main} tabIndex={-1} className={home ? 'search-main' : 'page'}
+      data-search-theme={home ? theme : undefined}>
       {home && <>
-        <section className={`search-section ${search ? 'search-compact' : ''}`} aria-label="Поиск фильмов">
-          {search ? <h1 className="compact-title">Поиск фильмов</h1> : <h1 className="hero-title">
-            Что посмотрим<br /><span className="hero-accent">сегодня?</span>
-          </h1>}
-          <SearchInput value={query} setValue={setQuery} onSubmit={submit} loading={loading} />
-          {!search && <p className="hero-hint">Настроение, сюжет, атмосфера — расскажите, чего хочется.</p>}
-        </section>
-        {search && <section className="results" aria-label="Результаты поиска" aria-busy={loading}>
-          <div className="section-bar">
-            <h2>Результаты поиска {searchResults && <span className="result-count">{searchResults.results.length}</span>}</h2>
-            <Filter genres={genres.resource?.data ?? []} value={filters} setValue={setFilters}
-              onApply={submit} loading={loading || !query.trim()} activeCount={activeFilterCount} />
-          </div>
-          {genres.resource?.error && <ErrorState message="Не удалось загрузить жанры." retry={genres.refresh} />}
-          {favorites.resource?.error && <ErrorState message="Не удалось загрузить избранное." retry={favorites.refresh} />}
-          {mutationError && <ErrorState message={mutationError} />}
-          {loading && <Skeleton />}
-          {search.resource?.error && <ErrorState message={search.resource.error} retry={() => void runSearch(search.request)} />}
-          {searchResults && <div className="results-content">
-            {searchResults.algorithm === 'mock' && <p className="demo-note">Поиск по совпадению слов</p>}
-            {searchResults.results.length ? grid(searchResults.results.map(result => result.movie))
-              : <EmptyState title="Фильмы не найдены">Попробуйте изменить описание или ослабить фильтры.</EmptyState>}
-          </div>}
-        </section>}
+        <ThemeDecoration key={theme} />
+        <div className={search ? 'page' : 'home-initial'}>
+          <section className={`search-section ${search ? 'search-compact' : ''}`} aria-label="Поиск фильмов">
+            {searchResults && <ThemeLabel theme={theme} genre={detectedGenre ? genreNames[detectedGenre] : undefined} />}
+            <h1 className={search ? 'compact-title' : 'hero-title'}>
+              {search ? 'Поиск фильмов' : <>Что посмотрим<br /><span className="hero-accent">сегодня?</span></>}
+            </h1>
+            <SearchInput value={query} setValue={setQuery} onSubmit={submit} loading={loading} />
+            {!search && <div className="initial-controls">
+              <p className="hero-hint">Настроение, сюжет, атмосфера — расскажите, чего хочется.</p>
+              {filter}
+            </div>}
+          </section>
+          {search && <section className="results" aria-label="Результаты поиска" aria-busy={loading}>
+            <div className="section-bar">
+              <h2>Результаты поиска {searchResults && <span className="result-count">{searchResults.results.length}</span>}</h2>
+              {filter}
+            </div>
+            {genres.resource?.error && <ErrorState message="Не удалось загрузить жанры." retry={genres.refresh} />}
+            {favorites.resource?.error && <ErrorState message="Не удалось загрузить избранное." retry={favorites.refresh} />}
+            {mutationError && <ErrorState message={mutationError} />}
+            {loading && <Skeleton />}
+            {search.resource?.error && <ErrorState message={search.resource.error} retry={() => void runSearch(search.request)} />}
+            {searchResults && <div className="results-content">
+              {searchResults.algorithm === 'mock' && <p className="demo-note">Поиск по совпадению слов</p>}
+              {searchResults.results.length ? grid(searchResults.results.map(result => result.movie))
+                : <EmptyState title="Фильмы не найдены">Попробуйте изменить описание или ослабить фильтры.</EmptyState>}
+            </div>}
+          </section>}
+        </div>
       </>}
       {route === 'favorites' && <section>
         <div className="section-bar"><h1>Избранное</h1></div>
@@ -210,14 +226,17 @@ export function App() {
         {favorites.resource?.error && <ErrorState message="Не удалось загрузить избранное." retry={favorites.refresh} />}
         {mutationError && <ErrorState message={mutationError} />}
         {movie && <article className="movie-detail">
-          <Poster movie={movie} />
+          <Poster movie={movie} backdrop />
           <div>
             <div className="section-bar"><h1>{movie.title}</h1>
               <FavoriteButton title={movie.title} saved={saved.has(movie.id)}
                 pending={!!pending || !favoriteMovies} toggle={() => void toggleFavorite(movie)} /></div>
             <p className="movie-meta">
-              {[movie.original_title, movie.release_year, movieLanguage(movie.original_language),
-                movie.rating !== null ? `${movie.rating.toLocaleString('ru-RU')} / 10` : null]
+              {[
+                movie.original_title, movie.release_year, movieLanguage(movie.original_language),
+                movie.content_type === 'series' ? 'Сериал' : movie.content_type === 'movie' ? 'Фильм' : null,
+                movie.rating !== null ? `${movie.rating.toLocaleString('ru-RU')} / 10` : null,
+              ]
                 .filter(value => value !== null).join(' · ')}
             </p>
             <div className="badges">{movie.genres.map(genre => <Badge key={genre}>{genreNames[genre] ?? genre}</Badge>)}</div>

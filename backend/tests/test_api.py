@@ -216,3 +216,81 @@ def test_batch_import_preserves_uuid_genres_and_visitors(database_url):
             assert [hit.movie_id for hit in engine_mock.search("detective")] == [new.id]
     finally:
         engine.dispose()
+
+
+def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url, tmp_path):
+    from hashlib import sha256
+    from uuid import UUID
+
+    from pydantic import TypeAdapter
+
+    from app.catalog.import_db import import_catalog as import_jsonl
+    from app.catalog.media import cache_key
+    from app.catalog.prepare import PreparedMovie, stable_uuid
+    from app.contracts import Movie, SearchRequest
+    from app.db.repositories import CatalogRepository, VisitorRepository
+    from app.search.mock import MockSearchEngine
+    from app.services import SearchService, catalog_snapshot
+
+    url = "https://image.tmdb.org/t/p/w500/fixture.jpg"
+    cache = tmp_path / (cache_key(url) + ".jpg")
+    cache.write_bytes(b"\xff\xd8\xfffixture")
+    path = tmp_path / "catalogue.jsonl"
+    old_id = UUID("8fd27601-f87b-4a5c-b981-1cfbbc137001")
+    identity = "tmdb:movie:157336"
+    common = dict(original_title=None, overview="A revenant in the fog", release_year=2014,
+                  rating=8.4, poster_url=url, backdrop_url=url, original_language="en")
+    items = [
+        PreparedMovie(id=stable_uuid(identity), external_id=identity, title="Interstellar",
+                      genres=["horror", "thriller"], imdb_id="tt0816692", content_type="movie", **common),
+        PreparedMovie(id=stable_uuid("tmdb:movie:77"), external_id="tmdb:movie:77", title="The Fog",
+                      genres=["horror", "mystery"], content_type="series", **common),
+    ]
+    path.write_text("\n".join(item.model_dump_json() for item in items), encoding="utf-8")
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            visitors = VisitorRepository(db, tmp_path)
+            session_id, _ = visitors.create()
+            visitors.add_favorite(session_id, old_id)
+            visitors.record(session_id, SearchRequest(query="previous"), 1)
+            legacy = film("tmdb:movie:77", title="The Fog", genres=["horror"])
+            import_catalog(db, [legacy], [Genre(slug="horror", name="Ужасы")])
+            visitors.add_favorite(session_id, legacy.id)
+            before = catalog_snapshot(CatalogRepository(db), "full").revision
+            assert import_jsonl(db, path) == import_jsonl(db, path) == 2
+            repository = CatalogRepository(db, tmp_path)
+            snapshot = catalog_snapshot(repository, "full")
+            assert before != snapshot.revision
+            assert snapshot.revision == sha256(TypeAdapter(list[Movie]).dump_json(list(snapshot.movies))).hexdigest()
+            assert all(type(item) is Movie for item in snapshot.movies)
+            assert len(snapshot.movies) == 2
+            assert len(catalog_snapshot(repository, "demo").movies) == 5
+            assert visitors.history(session_id)[0].request.query == "previous"
+            favorites = {favorite.id: favorite for favorite in visitors.favorites(session_id)}
+            favorite = favorites[old_id]
+            assert favorite.external_id == "tmdb:157336"
+            assert favorites[legacy.id].external_id == "tmdb:77"
+            assert favorite.genres == ["horror", "thriller"]
+            response = SearchService(MockSearchEngine(snapshot), "mock").search(
+                SearchRequest(query="revenant"), repository
+            )
+            assert len(response.results) == 2
+            assert response.theme.theme_id == "horror"
+            assert response.results[0].movie.cached_backdrop_url == "/media/" + cache.name
+            assert {hit.movie.content_type for hit in response.results} == {"movie", "series"}
+            assert all(hit.movie_id == hit.movie.id for hit in response.results)
+            assert seed_demo(db) == ImportStats(added=1, unchanged=5)
+            assert seed_demo(db) == ImportStats(unchanged=6)
+            assert len(catalog_snapshot(repository, "demo").movies) == 6
+            canonical = film("tmdb:77", title="Updated Fog", genres=["horror", "mystery"])
+            assert import_catalog(db, [canonical], []) == ImportStats(updated=1)
+            [updated] = repository.movies([legacy.id])
+            assert updated.title == "Updated Fog" and updated.content_type == "series" and updated.cached_backdrop_url
+            db.rollback()
+    finally:
+        engine.dispose()
+
+    with TestClient(create_app(Settings(database_url=database_url, catalog_mode="demo", image_cache_dir=tmp_path))) as visitor:
+        assert visitor.get(f"/media/{cache.name}").content == cache.read_bytes()
+        assert visitor.get("/media/not-a-cache-key.jpg").status_code == 404

@@ -5,6 +5,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid5
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import create_engine, delete, select, text, tuple_
@@ -12,14 +13,18 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.catalog.identity import MOVIE_NAMESPACE
+from app.catalog.prepare import PreparedMovie
 from app.config import CATALOG_PREFIXES, CatalogMode, Settings
 from app.contracts import Genre, Movie
 from app.db.models import GenreRow, MovieGenre, MovieRow
+from app.db.repositories import CATALOG_WRITE_LOCK, adopt_legacy_ids
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 PROCESSED = Path(__file__).resolve().parents[3] / "data" / "processed"
 BATCH_SIZE = 500
 MOVIE_FIELDS = set(Movie.model_fields) - {"id", "external_id", "genres"}
+METADATA_FIELDS = {"backdrop_url", "content_type", "imdb_id"}
 LOGGER = logging.getLogger(__name__)
 
 
@@ -55,9 +60,32 @@ def read_catalog(directory: Path, mode: CatalogMode) -> tuple[list[Movie], list[
     return movies, genres
 
 
+def attach_parquet_metadata(movies: list[Movie], path: Path) -> list[Movie]:
+    """Attach metadata from the matching prepared catalog without rewriting its files."""
+    try:
+        from pyarrow.parquet import ParquetFile
+    except ImportError as error:
+        raise ValueError("Install requirements-data.txt to read --metadata-parquet") from error
+    by_external_id = {movie.external_id: movie for movie in movies}
+    enriched = {}
+    columns = ["id", "external_id", "backdrop_url", "imdb_id"]
+    for batch in ParquetFile(path).iter_batches(columns=columns):
+        for row in batch.to_pylist():
+            external_id = row["external_id"]
+            movie = by_external_id.get(external_id)
+            if movie is None or str(movie.id) != str(row["id"]) or external_id in enriched:
+                raise ValueError("The Parquet metadata and JSON catalog do not match by external ID and UUID")
+            enriched[external_id] = PreparedMovie(
+                **movie.model_dump(), backdrop_url=row["backdrop_url"], content_type="movie", imdb_id=row["imdb_id"],
+            )
+    if len(enriched) != len(movies):
+        raise ValueError("The Parquet metadata does not cover the full JSON catalog")
+    return [enriched[movie.external_id] for movie in movies]
+
+
 def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> ImportStats:
     """Insert missing data and update changed rows and genre links for supplied movies."""
-    db.execute(text("SELECT pg_advisory_xact_lock(1777431616)"))
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CATALOG_WRITE_LOCK})
     for start in range(0, len(genres), BATCH_SIZE):
         genre_insert = insert(GenreRow).values([genre.model_dump() for genre in genres[start:start + BATCH_SIZE]])
         db.execute(genre_insert.on_conflict_do_update(
@@ -66,14 +94,22 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
         ))
 
     stats = ImportStats()
-    columns = [getattr(MovieRow, field) for field in sorted(MOVIE_FIELDS)]
+    fields_to_update = sorted(MOVIE_FIELDS | METADATA_FIELDS)
+    columns = [getattr(MovieRow, field) for field in fields_to_update]
     for start in range(0, len(movies), BATCH_SIZE):
         batch = movies[start:start + BATCH_SIZE]
+        full_ids = [movie.external_id for movie in batch if movie.external_id.startswith(CATALOG_PREFIXES["full"])]
+        if full_ids:
+            adopt_legacy_ids(db, full_ids)
         prior = {row.external_id: row for row in db.execute(
             select(MovieRow.external_id, MovieRow.id, *columns)
             .where(MovieRow.external_id.in_([movie.external_id for movie in batch]))
         )}
         effective_ids = {external_id: row.id for external_id, row in prior.items()}
+        demo_ids = [movie.id for movie in batch if movie.external_id.startswith(CATALOG_PREFIXES["demo"])]
+        adopted = set(db.scalars(select(MovieRow.id).where(
+            MovieRow.id.in_(demo_ids), MovieRow.external_id.startswith(CATALOG_PREFIXES["full"]),
+        ))) if demo_ids else set()
         existing_links = {(identifier, slug) for identifier, slug in db.execute(
             select(MovieGenre.movie_id, MovieGenre.genre_slug).where(MovieGenre.movie_id.in_(effective_ids.values()))
         )} if prior else set()
@@ -81,13 +117,17 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
         for movie in batch:
             existing = prior.get(movie.external_id)
             fields = movie.model_dump(include=MOVIE_FIELDS)
+            fields.update({field: existing._mapping[field] if existing else None for field in METADATA_FIELDS})
+            if isinstance(movie, PreparedMovie):
+                fields.update(movie.model_dump(include=METADATA_FIELDS, exclude_none=True))
             if existing is None or any(existing._mapping[key] != value for key, value in fields.items()):
-                payload.append(dict(fields, id=existing.id if existing else movie.id, external_id=movie.external_id))
+                movie_id = uuid5(MOVIE_NAMESPACE, movie.external_id) if movie.id in adopted else movie.id
+                payload.append(dict(fields, id=existing.id if existing else movie_id, external_id=movie.external_id))
                 changed.add(movie.external_id)
         if payload:
             statement = insert(MovieRow).values(payload)
             rows = db.execute(statement.on_conflict_do_update(
-                index_elements=[MovieRow.external_id], set_={field: statement.excluded[field] for field in sorted(MOVIE_FIELDS)},
+                index_elements=[MovieRow.external_id], set_={field: statement.excluded[field] for field in fields_to_update},
             ).returning(MovieRow.external_id, MovieRow.id))
             effective_ids.update((row.external_id, row.id) for row in rows)
 
@@ -123,10 +163,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", choices=tuple(CATALOG_PREFIXES), default=settings.catalog_mode)
     parser.add_argument("--input-dir", type=Path, help="directory with catalog JSON files")
+    parser.add_argument("--metadata-parquet", type=Path, help="matching prepared Parquet for movie image and IMDb metadata")
     args = parser.parse_args()
     directory = args.input_dir or (PROCESSED if args.catalog == "full" else DATA)
     try:
         movies, genres = read_catalog(directory, args.catalog)
+        if args.metadata_parquet is not None:
+            if args.catalog != "full":
+                parser.error("--metadata-parquet requires the full catalog")
+            movies = attach_parquet_metadata(movies, args.metadata_parquet)
         engine = create_engine(settings.sqlalchemy_url())
         try:
             with Session(engine) as db, db.begin():

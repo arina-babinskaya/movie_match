@@ -1,10 +1,14 @@
 .DEFAULT_GOAL := help
 
 COMPOSE ?= docker compose
+PYTHON ?= python3
+CSV_SOURCE ?= ../data/moviemovie-dataset.csv.csv
+CATALOG_DIR ?= $(CURDIR)/data/alternate
+IMAGE_LIMIT ?= 30
 DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.override.yml
 BACKEND_TEST_IMAGE ?= moviematch-backend-test
 
-.PHONY: start stop restart build down logs status migrate import test test-data help
+.PHONY: start stop restart build down logs status migrate import prepare-data import-data cache-images test test-data help
 
 start:
 	$(DEV) up -d --wait --renew-anon-volumes
@@ -34,6 +38,15 @@ migrate:
 import: migrate
 	$(DEV) run --rm --no-deps api python -m app.db.seed
 
+prepare-data:
+	cd backend && $(PYTHON) -m app.catalog.prepare --input "$(CSV_SOURCE)" --output "$(CATALOG_DIR)/catalog.jsonl"
+
+import-data: migrate
+	$(DEV) run --rm --no-deps -v "$(CATALOG_DIR):/app/data/alternate:ro" api python -m app.catalog.import_db /app/data/alternate/catalog.jsonl
+
+cache-images:
+	cd backend && $(PYTHON) -m app.catalog.cache_images "$(CATALOG_DIR)/catalog.jsonl" --directory ../data/images --limit $(IMAGE_LIMIT)
+
 test: build
 	$(DEV) up -d --wait db
 	@set -eu; \
@@ -60,6 +73,9 @@ help:
 		'make status            Показать состояние контейнеров' \
 		'make migrate           Применить миграции PostgreSQL' \
 		'make import            Применить миграции и импортировать выбранный каталог' \
+		'make prepare-data      Подготовить альтернативный каталог JSONL' \
+		'make import-data       Импортировать альтернативный каталог JSONL' \
+		'make cache-images      Предзагрузить ограниченное число изображений TMDB' \
 		'make test-data         Прогнать только тесты предобработки' \
 		'make test              Прогнать тесты с временной БД и собрать frontend' \
 		'make help              Показать эту справку'

@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app.contracts import ErrorResponse, FavoriteRequest, Genre, HistoryEntry, Movie, SearchRequest, SearchResponse
+from app.contracts import CatalogMovie, ErrorResponse, FavoriteRequest, Genre, HistoryEntry, SearchRequest, SearchResponse
 from app.db.models import MovieRow
 from app.db.repositories import SESSION_LIFETIME, CatalogRepository, VisitorRepository
 
@@ -47,7 +47,7 @@ def ensure_session(request: Request, response: Response, db: DB, token: SessionC
 def search_movies(
     body: SearchRequest, request: Request, response: Response, db: DB, token: SessionCookie = None
 ) -> SearchResponse:
-    result = request.app.state.search.search(body, CatalogRepository(db))
+    result = request.app.state.search.search(body, CatalogRepository(db, request.app.state.image_cache_dir))
     visitors = VisitorRepository(db)
     session_id = ensure_visitor(visitors, token, request, response)
     visitors.record(session_id, body, len(result.results))
@@ -56,8 +56,8 @@ def search_movies(
 
 
 @router.get("/movies/{id}", operation_id="getMovie", responses={404: ERROR})
-def get_movie(id: UUID, db: DB) -> Movie:
-    movies = CatalogRepository(db).movies([id])
+def get_movie(id: UUID, request: Request, db: DB) -> CatalogMovie:
+    movies = CatalogRepository(db, request.app.state.image_cache_dir).movies([id])
     if not movies:
         raise HTTPException(404, "Movie not found")
     return movies[0]
@@ -69,8 +69,8 @@ def get_genres(request: Request, db: DB) -> list[Genre]:
 
 
 @router.get("/favorites", operation_id="getFavorites")
-def get_favorites(db: DB, token: SessionCookie = None) -> list[Movie]:
-    visitors = VisitorRepository(db)
+def get_favorites(request: Request, db: DB, token: SessionCookie = None) -> list[CatalogMovie]:
+    visitors = VisitorRepository(db, request.app.state.image_cache_dir)
     session_id = visitors.identify(token)
     return visitors.favorites(session_id) if session_id else []
 

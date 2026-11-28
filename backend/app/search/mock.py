@@ -1,4 +1,6 @@
 import re
+from array import array
+from collections import Counter
 from heapq import nsmallest
 
 from app.contracts import SearchFilters, SearchRequest, SearchResult
@@ -11,9 +13,17 @@ def words(text: str) -> set[str]:
 
 class MockSearchEngine:
     def __init__(self, catalog: CatalogSnapshot) -> None:
-        self.index = tuple(
-            (movie, words(" ".join((movie.title, movie.original_title or "", movie.overview or "", *movie.genres))))
-            for movie in catalog.movies
+        # Store postings compactly instead of retaining a Python set per title.
+        self.postings: dict[str, array] = {}
+        for position, movie in enumerate(catalog.movies):
+            tokens = words(" ".join((movie.title, movie.original_title or "", movie.overview or "", *movie.genres)))
+            for token in tokens:
+                posting = self.postings.get(token)
+                if posting is None:
+                    posting = self.postings[token] = array("I")
+                posting.append(position)
+        self.movies = tuple(
+            movie.model_copy(update={"overview": None, "poster_url": None}) for movie in catalog.movies
         )
 
     def search(
@@ -21,15 +31,16 @@ class MockSearchEngine:
     ) -> list[SearchResult]:
         request = SearchRequest(query=query, top_k=top_k, filters=filters or SearchFilters())
         query_words = words(request.query)
-        if not query_words:
-            return []
+        counts: Counter[int] = Counter()
+        for token in query_words:
+            counts.update(self.postings.get(token, ()))
         hits = (
-            (movie.id, overlap / len(query_words))
-            for movie, tokens in self.index
-            if (overlap := len(query_words & tokens)) and matches_filters(movie, request.filters)
+            (self.movies[position].id, count / len(query_words))
+            for position, count in counts.items()
+            if matches_filters(self.movies[position], request.filters)
         )
-        ranked = nsmallest(request.top_k, hits, key=lambda hit: (-hit[1], hit[0]))
+        best = nsmallest(request.top_k, hits, key=lambda hit: (-hit[1], hit[0]))
         return [
             SearchResult(movie_id=movie_id, score=score, rank=rank)
-            for rank, (movie_id, score) in enumerate(ranked, start=1)
+            for rank, (movie_id, score) in enumerate(best, start=1)
         ]

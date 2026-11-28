@@ -1,5 +1,6 @@
 """Export the exact catalog shape consumed by search factories."""
 import json
+import sys
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -15,10 +16,13 @@ def main() -> None:
     try:
         with Session(engine) as db:
             snapshot = catalog_snapshot(CatalogRepository(db), settings.catalog_mode)
-        print(json.dumps({
-            "revision": snapshot.revision,
-            "movies": [movie.model_dump(mode="json") for movie in snapshot.movies],
-        }, ensure_ascii=False, indent=2))
+        output = sys.stdout
+        output.write(f'{{"revision":{json.dumps(snapshot.revision)},"movies":[')
+        for position, movie in enumerate(snapshot.movies):
+            if position:
+                output.write(",")
+            output.write(movie.model_dump_json())
+        output.write("]}\n")
     finally:
         engine.dispose()
 

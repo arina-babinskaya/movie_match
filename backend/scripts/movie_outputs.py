@@ -16,12 +16,12 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pydantic import TypeAdapter, ValidationError
 
+from app.catalog.identity import MOVIE_NAMESPACE as NAMESPACE
 from app.contracts import Genre, Movie
 from scripts.movie_dataset_profile import OVERVIEW_BINS, RUNTIME_BINS, VOTES_BINS, bucket
 from scripts.movie_dedup import Candidate
 from scripts.movie_metadata import nlp_fields
 
-NAMESPACE = UUID("97a8de8c-92cc-55ce-a4a6-ceb6d61ec02f")
 MOVIES = TypeAdapter(list[Movie])
 GENRE_CONTRACT = TypeAdapter(list[Genre])
 NLP_COLUMNS = tuple("id external_id title genres release_year rating original_language nlp_plot_text nlp_metadata_text nlp_text".split())

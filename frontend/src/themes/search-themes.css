@@ -1,0 +1,220 @@
+/* A theme swaps tokens on the search canvas only. Motion belongs to its decorative layer. */
+.theme-decoration {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  pointer-events: none;
+  background: var(--theme-art,
+    radial-gradient(ellipse at 67% 37%, color-mix(in srgb, var(--color-glow) 20%, transparent), transparent 60%),
+    radial-gradient(ellipse at 93% 66%, color-mix(in srgb, var(--color-aurora-blue) 22%, transparent), transparent 48%),
+    radial-gradient(ellipse at 10% 80%, var(--color-ambient-deep), transparent 58%));
+  animation: theme-in .48s var(--ease-interface) both;
+}
+.theme-decoration span {
+  position: absolute;
+  width: 82%;
+  aspect-ratio: 1.75;
+  top: 5%;
+  left: 40%;
+  border: 1px solid color-mix(in srgb, var(--color-accent-light) 20%, transparent);
+  border-radius: 50%;
+  transform: rotate(-27deg);
+  mask-image: linear-gradient(115deg, transparent 5%, black 49%, black 75%, transparent);
+}
+.theme-decoration span:nth-child(2) { top: 10%; left: 43%; width: 74%; opacity: .65; }
+@keyframes theme-in { from { opacity: 0; } to { opacity: 1; } }
+
+[data-search-theme="horror"] {
+  --color-background: #150b10;
+  --color-ambient-deep: #48141f;
+  --color-glow: #b52a4a;
+  --color-aurora-blue: #703342;
+  --color-accent: #f68092;
+  --color-accent-light: #ffd3d8;
+  --color-focus: #ffb5bf;
+  --color-muted: #ceb0b6;
+  --color-surface: #28161c;
+  --color-elevated: #382129;
+  --color-edge: #58333f;
+  --color-control-edge: #a26777;
+  --color-selected: #572937;
+  --color-action: #f68092;
+  --color-action-hover: #ff9cab;
+  --color-on-action: #280b14;
+  --theme-art: radial-gradient(ellipse at 69% 19%, #652137 0%, transparent 56%),
+    radial-gradient(ellipse at 11% 66%, #381c26 0%, transparent 55%);
+}
+[data-search-theme="horror"] .compact-title { font-family: Georgia, serif; letter-spacing: .01em; }
+[data-search-theme="horror"] .theme-decoration span { width: 100%; top: 22%; transform: rotate(-9deg); filter: blur(2px); opacity: .62; }
+[data-search-theme="horror"] .theme-decoration span:nth-child(2) { top: 33%; opacity: .26; }
+
+[data-search-theme="animation"], [data-search-theme="comedy"] {
+  --theme-scheme: light;
+  --color-paper: #2c2548;
+  --color-background: #f7edf8;
+  --color-deep-black: #b899c3;
+  --color-ambient-deep: #dfd0ed;
+  --color-glow: #f8c3d9;
+  --color-aurora-blue: #b8dcfa;
+  --color-accent: #88529e;
+  --color-accent-light: #633478;
+  --color-focus: #6a3284;
+  --color-muted: #5f5070;
+  --color-surface: #fff8fc;
+  --color-elevated: #f1e4f6;
+  --color-edge: #dcc7e4;
+  --color-control-edge: #96749f;
+  --color-selected: #e9d3f1;
+  --color-action: #762f8d;
+  --color-action-hover: #632678;
+  --color-on-action: #fff9ff;
+  --color-error: #9a2144;
+  --shadow-panel: 0 20px 55px #654d7526;
+  --theme-art: radial-gradient(ellipse at 85% 18%, #d8e7fd, transparent 55%),
+    radial-gradient(ellipse at 20% 10%, #fbd5df, transparent 50%),
+    radial-gradient(ellipse at 78% 72%, #f8dfe5, transparent 65%);
+}
+[data-search-theme="animation"] .theme-decoration span,
+[data-search-theme="comedy"] .theme-decoration span {
+  width: 21%; aspect-ratio: 1; top: 6%; left: 78%;
+  border-color: #fff9; border-width: 12px; transform: rotate(-18deg);
+  box-shadow: 0 14px 36px #8069a41f;
+}
+[data-search-theme="animation"] .theme-decoration span:nth-child(2),
+[data-search-theme="comedy"] .theme-decoration span:nth-child(2) { width: 13%; left: 4%; top: 23%; }
+[data-search-theme="animation"] .movie-card, [data-search-theme="comedy"] .movie-card { --radius-panel: 1.5rem; }
+[data-search-theme="comedy"] {
+  --color-background: #fff7e1;
+  --color-surface: #fffaf1;
+  --color-elevated: #fae9c4;
+  --color-edge: #e5cea1;
+  --color-control-edge: #997752;
+  --color-muted: #63503d;
+  --color-selected: #f6dfae;
+  --color-accent: #9e4a19;
+  --color-accent-light: #783514;
+  --color-focus: #874010;
+  --color-action: #9a4317;
+  --color-action-hover: #7c3614;
+  --color-glow: #fbc85e;
+  --theme-art: radial-gradient(ellipse at 84% 16%, #cde9f9, transparent 51%),
+    radial-gradient(ellipse at 19% 12%, #ffcd87, transparent 54%),
+    radial-gradient(ellipse at 68% 78%, #ffec9e, transparent 65%);
+}
+
+[data-search-theme="sci-fi"] {
+  --color-background: #071522; --color-ambient-deep: #122d4a; --color-glow: #4b8ff6;
+  --color-surface: #0e2237; --color-elevated: #18314a; --color-edge: #2b4860;
+  --color-control-edge: #5786a2; --color-selected: #214762; --color-muted: #a8c3d7;
+  --color-accent: #76def6; --color-accent-light: #c3f4ff; --color-focus: #97e9ff;
+  --color-action: #84dff5; --color-action-hover: #b1f0ff;
+  --theme-art: radial-gradient(circle at 9% 23%, #add6ed90 1px, transparent 2px) 0 0 / 87px 117px,
+    radial-gradient(circle at 74% 9%, #c5eafd90 1px, transparent 2px) 0 0 / 193px 187px,
+    radial-gradient(ellipse at 76% 27%, #1a436a, transparent 62%);
+}
+[data-search-theme="fantasy"] {
+  --color-background: #10211d; --color-ambient-deep: #263c2a; --color-glow: #419462;
+  --color-surface: #1a2f27; --color-elevated: #253d31; --color-edge: #3a5544;
+  --color-control-edge: #748d72; --color-selected: #395447; --color-muted: #b5c9b1;
+  --color-accent: #e1c873; --color-accent-light: #f4e5ad; --color-focus: #edda96;
+  --color-action: #e4cd88; --color-action-hover: #f4e2a8;
+  --theme-art: radial-gradient(circle at 18% 28%, #e9cf775d 1px, transparent 2.5px) 0 0 / 131px 97px,
+    radial-gradient(ellipse at 70% 20%, #3e5734, transparent 61%), radial-gradient(ellipse at 14% 57%, #214535, transparent 60%);
+}
+[data-search-theme="romance"] {
+  --color-background: #271820; --color-ambient-deep: #52313a; --color-glow: #bd6575;
+  --color-surface: #34232b; --color-elevated: #473039; --color-edge: #61434e;
+  --color-control-edge: #a87487; --color-selected: #603e4d; --color-muted: #d4b8be;
+  --color-accent: #f5a4b7; --color-accent-light: #ffdbd0; --color-focus: #ffc2d0;
+  --color-action: #f4b0bc; --color-action-hover: #ffd0cc; --color-on-action: #352029;
+  --theme-art: radial-gradient(ellipse at 72% 22%, #784657, transparent 60%), radial-gradient(ellipse at 17% 53%, #633c42, transparent 50%);
+}
+[data-search-theme="action"], [data-search-theme="sport"] {
+  --color-background: #191c22; --color-ambient-deep: #413424; --color-glow: #cf7938;
+  --color-surface: #27292d; --color-elevated: #343436; --color-edge: #514a43;
+  --color-control-edge: #958572; --color-selected: #504030; --color-muted: #d1c3b5;
+  --color-accent: #ffae68; --color-accent-light: #ffe0ad; --color-focus: #ffc982;
+  --color-action: #ffb36a; --color-action-hover: #ffd19e; --color-on-action: #2b1b12;
+  --theme-art: repeating-linear-gradient(141deg, transparent 0 44px, #f2b87515 45px 46px, transparent 47px 99px),
+    radial-gradient(ellipse at 74% 13%, #624532, transparent 68%);
+}
+[data-search-theme="action"] .theme-decoration span,
+[data-search-theme="sport"] .theme-decoration span { border-radius: 0; transform: skew(-38deg); opacity: .45; }
+[data-search-theme="sport"] {
+  --color-background: #101e25; --color-ambient-deep: #243b38; --color-glow: #35a06e;
+  --color-surface: #172b31; --color-elevated: #233a41; --color-edge: #3b5755;
+  --color-control-edge: #65907a; --color-selected: #315746; --color-muted: #b3cbbf;
+  --color-accent: #8decb0; --color-accent-light: #cefbca; --color-focus: #b4f6b4;
+  --color-action: #a7eba5; --color-action-hover: #cbffbc; --color-on-action: #14291d;
+  --theme-art: repeating-linear-gradient(115deg, transparent 0 104px, #99e3b32a 105px 107px, transparent 108px 190px),
+    radial-gradient(ellipse at 76% 11%, #285840, transparent 69%);
+}
+[data-search-theme="noir"] {
+  --color-background: #16191c; --color-ambient-deep: #323033; --color-glow: #918161;
+  --color-surface: #25282b; --color-elevated: #333337; --color-edge: #504f51;
+  --color-control-edge: #918576; --color-selected: #51483b; --color-muted: #c6c1b6;
+  --color-accent: #dac192; --color-accent-light: #fae7bc; --color-focus: #e8d0a2;
+  --color-action: #e3c999; --color-action-hover: #f1dbb3; --color-on-action: #27221c;
+  --theme-art: repeating-linear-gradient(103deg, transparent 0 22px, #c5c0a513 23px 24px, transparent 25px 64px),
+    radial-gradient(ellipse at 75% 12%, #554c3c, transparent 62%);
+}
+[data-search-theme="noir"] .theme-decoration span { display: none; }
+
+[data-search-theme="drama"], [data-search-theme="historical"], [data-search-theme="western"] {
+  --color-background: #241f24; --color-ambient-deep: #413237; --color-glow: #9c6c70;
+  --color-surface: #322930; --color-elevated: #44373c; --color-edge: #5b4950;
+  --color-control-edge: #957983; --color-selected: #59434c; --color-muted: #ccbdc1;
+  --color-accent: #e3aeb5; --color-accent-light: #f7d5d2; --color-focus: #f1c2c8;
+  --color-action: #eab8bd; --color-action-hover: #f9d2d3; --color-on-action: #35242b;
+}
+[data-search-theme="historical"], [data-search-theme="western"] {
+  --color-background: #2d211a; --color-ambient-deep: #483427; --color-glow: #ad754e;
+  --color-surface: #382a21; --color-elevated: #493729; --color-edge: #665041;
+  --color-control-edge: #a68771; --color-selected: #5d4434; --color-muted: #d2bdb0;
+  --color-accent: #e3ac76; --color-accent-light: #f7ddac; --color-focus: #f1c896;
+  --color-action: #edbe8b; --color-action-hover: #f9d8ac; --color-on-action: #35251c;
+}
+[data-search-theme="western"] {
+  --color-background: #34221b; --color-action: #f4b78a;
+  --theme-art: radial-gradient(ellipse at 75% 20%, #83533d, transparent 62%),
+    linear-gradient(8deg, #5e3b28 0%, transparent 34%);
+}
+[data-search-theme="documentary"], [data-search-theme="war"] {
+  --color-background: #182325; --color-ambient-deep: #273638; --color-glow: #668c8c;
+  --color-surface: #263234; --color-elevated: #334144; --color-edge: #4f6061;
+  --color-control-edge: #829595; --color-selected: #3e5555; --color-muted: #bacdcd;
+  --color-accent: #b4d4d3; --color-accent-light: #def1f0; --color-focus: #d3edec;
+  --color-action: #c0d9d8; --color-action-hover: #e1f2f0; --color-on-action: #243232;
+}
+[data-search-theme="war"] {
+  --color-background: #20281f; --color-ambient-deep: #394131; --color-glow: #7e8a59;
+  --color-surface: #2c3529; --color-elevated: #3c4433; --color-edge: #565f48;
+  --color-control-edge: #899477; --color-selected: #48543c; --color-muted: #c5ccb6;
+  --color-accent: #ccdc9a; --color-accent-light: #e6ecbe; --color-focus: #e2ebb3;
+  --color-action: #d0deab; --color-action-hover: #e7efce; --color-on-action: #293021;
+}
+[data-search-theme="music"] {
+  --color-background: #21162f; --color-ambient-deep: #392447; --color-glow: #a44aae;
+  --color-surface: #30223f; --color-elevated: #433052; --color-edge: #594269;
+  --color-control-edge: #9c76aa; --color-selected: #594266; --color-muted: #d2bad9;
+  --color-accent: #e8aaf4; --color-accent-light: #f6d3fa; --color-focus: #f0bbff;
+  --color-action: #e7aaf0; --color-action-hover: #f6d0ff; --color-on-action: #32173a;
+  --theme-art: repeating-linear-gradient(90deg, transparent 0 7%, #dc8fd113 7% 7.3%, transparent 7.3% 12%),
+    radial-gradient(ellipse at 67% 34%, #5b2e6b, transparent 70%);
+}
+[data-search-theme="adventure"] {
+  --color-background: #152b2c; --color-ambient-deep: #29423d; --color-glow: #438f77;
+  --color-surface: #213b3b; --color-elevated: #2d4b47; --color-edge: #477062;
+  --color-control-edge: #7b9b80; --color-selected: #415d44; --color-muted: #bdd1c0;
+  --color-accent: #aff2c1; --color-accent-light: #e0efb6; --color-focus: #c7eca9;
+  --color-action: #c4e8a4; --color-action-hover: #e0f2bc;
+}
+
+@media (max-width: 41rem) {
+  .theme-decoration span { width: 112%; top: 18%; left: 21%; }
+  .theme-decoration span:nth-child(2) { width: 108%; top: 22%; left: 25%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-decoration { animation: none; }
+}

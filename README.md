@@ -16,7 +16,7 @@ docker compose run --rm --no-deps api python -m app.db.seed --catalog full
 docker compose up -d --wait --renew-anon-volumes
 ```
 
-Попробуйте запрос **Interstellar** или **space travel**. По умолчанию поисковый снимок включает записи с `external_id` вида `tmdb:<id>`. [Интерфейс](http://localhost:5173) · [Swagger](http://localhost:8000/docs)
+Попробуйте запрос **Interstellar** или **space travel**. По умолчанию поисковый снимок включает записи с `external_id` вида `tmdb:<id>`. Если у результатов есть общий жанр, интерфейс включает его тему. [Интерфейс](http://localhost:5173) · [Swagger](http://localhost:8000/docs)
 
 При последующих запусках достаточно `docker compose up -d --wait`. После обновления каталога повторите импорт и выполните `docker compose restart api`. Команда `docker compose logs --tail=80 api` покажет число фильмов и время построения снимка и индекса. При появлении новой миграции выполните `alembic upgrade head` отдельной командой перед запуском обновлённого backend.
 
@@ -32,6 +32,8 @@ docker compose up -d --wait --renew-anon-volumes
 | `make stop`, `make restart`, `make down` | Остановить, перезапустить или удалить контейнеры без удаления тома PostgreSQL |
 | `make build` | Пересобрать образы разработки |
 | `make migrate`, `make import` | Применить миграции или применить миграции и загрузить выбранный каталог |
+| `make prepare-data`, `make import-data` | Подготовить и импортировать отдельную поставку JSONL |
+| `make cache-images` | Предзагрузить ограниченное число изображений из поставки JSONL |
 | `make logs`, `make status` | Просмотреть журналы и состояние сервисов |
 | `make test` | Выполнить тесты на отдельной PostgreSQL, проверить TypeScript-контракты и собрать frontend |
 | `make test-data` | Выполнить только тесты предобработки |
@@ -62,6 +64,8 @@ backend/
     api/                 HTTP, cookie, лимиты
     services.py          поиск и согласование каталога
     db/                  SQLAlchemy, репозитории и импорт каталога
+    catalog/             Импорт JSONL и кеш изображений
+    themes/              Выбор темы по жанрам результатов
     data/                демофикстуры Movie JSON
     search/              интерфейс и поиск по совпадению слов
     nlp/                 пакет для реализаций участника 1
@@ -83,3 +87,5 @@ docs/                    архитектура, контракты и эксп�
 - [План разработки](docs/development-plan.md)
 - [Как подключить NLP-модуль](docs/nlp-quickstart.md)
 - [Предобработка каталога TMDB и IMDb](docs/data-preprocessing.md)
+- [Дополнительный импорт и кеш изображений](docs/dataset.md)
+- [Жанровые темы](docs/themes.md)

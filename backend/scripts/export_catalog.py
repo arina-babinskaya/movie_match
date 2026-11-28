@@ -10,10 +10,11 @@ from app.services import catalog_snapshot
 
 
 def main() -> None:
-    engine = create_engine(Settings().sqlalchemy_url())
+    settings = Settings()
+    engine = create_engine(settings.sqlalchemy_url())
     try:
         with Session(engine) as db:
-            snapshot = catalog_snapshot(CatalogRepository(db))
+            snapshot = catalog_snapshot(CatalogRepository(db), settings.catalog_mode)
         print(json.dumps({
             "revision": snapshot.revision,
             "movies": [movie.model_dump(mode="json") for movie in snapshot.movies],

@@ -5,6 +5,10 @@ from pydantic import Field
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+type CatalogMode = Literal["full", "demo"]
+
+CATALOG_PREFIXES: dict[CatalogMode, str] = {"full": "tmdb:", "demo": "demo:"}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -13,6 +17,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     frontend_origins: str = ""
     search_engine: str = "mock"
+    catalog_mode: CatalogMode = "full"
     search_rate_limit: int = Field(default=30, ge=1, le=1000)
     static_dir: Path | None = None
 

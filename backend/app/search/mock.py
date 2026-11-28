@@ -1,4 +1,5 @@
 import re
+from heapq import nsmallest
 
 from app.contracts import SearchFilters, SearchRequest, SearchResult
 from app.search.engine import CatalogSnapshot, matches_filters
@@ -22,13 +23,13 @@ class MockSearchEngine:
         query_words = words(request.query)
         if not query_words:
             return []
-        hits = [
-            (movie.id, len(query_words & tokens) / len(query_words))
+        hits = (
+            (movie.id, overlap / len(query_words))
             for movie, tokens in self.index
-            if query_words & tokens and matches_filters(movie, request.filters)
-        ]
-        hits.sort(key=lambda hit: (-hit[1], hit[0]))
+            if (overlap := len(query_words & tokens)) and matches_filters(movie, request.filters)
+        )
+        ranked = nsmallest(request.top_k, hits, key=lambda hit: (-hit[1], hit[0]))
         return [
             SearchResult(movie_id=movie_id, score=score, rank=rank)
-            for rank, (movie_id, score) in enumerate(hits[:request.top_k], start=1)
+            for rank, (movie_id, score) in enumerate(ranked, start=1)
         ]

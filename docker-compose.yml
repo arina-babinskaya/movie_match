@@ -22,15 +22,15 @@ services:
       ENVIRONMENT: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-moviematch}:${POSTGRES_PASSWORD:-moviematch}@db:5432/${POSTGRES_DB:-moviematch}
       SEARCH_ENGINE: ${SEARCH_ENGINE:-mock}
+      CATALOG_MODE: ${CATALOG_MODE:-full}
       SEARCH_RATE_LIMIT: ${SEARCH_RATE_LIMIT:-30}
+    volumes:
+      - ./data/processed:/app/data/processed:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
-    command: >
-      sh -c "alembic upgrade head && python -m app.db.seed &&
-             exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 3s

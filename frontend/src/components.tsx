@@ -74,6 +74,13 @@ export function Badge({ children }: { children: ReactNode }) {
   return <span className="badge">{children}</span>
 }
 
+const languageNames = new Intl.DisplayNames(['ru'], { type: 'language' })
+
+export function movieLanguage(code: string | null) {
+  if (!code) return null
+  return code === 'xx' ? 'Без языка' : languageNames.of(code)
+}
+
 export function Poster({ movie }: { movie: Movie }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   return <div className="poster">
@@ -101,7 +108,9 @@ export function MovieCard({ movie, genreNames, saved, pending, toggle }: {
     </div>
     <div className="card-body">
       <h3><a href={`#movie/${movie.id}`}>{movie.title}</a></h3>
-      <div className="movie-meta">{movie.release_year ?? 'Год неизвестен'}</div>
+      <div className="movie-meta">
+        {[movie.release_year ?? 'Год неизвестен', movieLanguage(movie.original_language)].filter(Boolean).join(' · ')}
+      </div>
       {movie.genres.length > 0 && <div className="badges">
         {movie.genres.map(genre => <Badge key={genre}>{genreNames[genre] ?? genre}</Badge>)}
       </div>}

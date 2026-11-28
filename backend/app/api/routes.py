@@ -64,8 +64,8 @@ def get_movie(id: UUID, db: DB) -> Movie:
 
 
 @router.get("/genres", operation_id="getGenres")
-def get_genres(db: DB) -> list[Genre]:
-    return CatalogRepository(db).genres()
+def get_genres(request: Request, db: DB) -> list[Genre]:
+    return CatalogRepository(db).genres(request.app.state.catalog_mode)
 
 
 @router.get("/favorites", operation_id="getFavorites")

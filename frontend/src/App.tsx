@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import {
   Badge, Button, EmptyState, ErrorState, FavoriteButton, Filter, Header,
-  MovieCard, Poster, SearchInput, Skeleton,
+  MovieCard, Poster, SearchInput, Skeleton, movieLanguage,
 } from './components'
 import type { HistoryEntry, Movie, SearchFilters, SearchRequest, SearchResponse } from './contracts.generated'
 
@@ -171,7 +171,7 @@ export function App() {
           {loading && <Skeleton />}
           {search.resource?.error && <ErrorState message={search.resource.error} retry={() => void runSearch(search.request)} />}
           {searchResults && <div className="results-content">
-            {searchResults.algorithm === 'mock' && <p className="demo-note">Демо-поиск по совпадению слов</p>}
+            {searchResults.algorithm === 'mock' && <p className="demo-note">Поиск по совпадению слов</p>}
             {searchResults.results.length ? grid(searchResults.results.map(result => result.movie))
               : <EmptyState title="Фильмы не найдены">Попробуйте изменить описание или ослабить фильтры.</EmptyState>}
           </div>}
@@ -216,11 +216,12 @@ export function App() {
               <FavoriteButton title={movie.title} saved={saved.has(movie.id)}
                 pending={!!pending || !favoriteMovies} toggle={() => void toggleFavorite(movie)} /></div>
             <p className="movie-meta">
-              {[movie.original_title, movie.release_year, movie.rating !== null ? `${movie.rating.toLocaleString('ru-RU')} / 10` : null]
+              {[movie.original_title, movie.release_year, movieLanguage(movie.original_language),
+                movie.rating !== null ? `${movie.rating.toLocaleString('ru-RU')} / 10` : null]
                 .filter(value => value !== null).join(' · ')}
             </p>
             <div className="badges">{movie.genres.map(genre => <Badge key={genre}>{genreNames[genre] ?? genre}</Badge>)}</div>
-            <p>{movie.overview ?? 'Описание пока недоступно.'}</p>
+            <p className="movie-overview">{movie.overview ?? 'Описание пока недоступно.'}</p>
           </div>
         </article>}
       </section>}

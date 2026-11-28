@@ -8,8 +8,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import CATALOG_PREFIXES, CatalogMode
 from app.contracts import Genre, HistoryEntry, Movie, SearchRequest
-from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieRow
+from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieGenre, MovieRow
 
 SESSION_LIFETIME = timedelta(days=30)
 
@@ -27,16 +28,20 @@ class CatalogRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def movies(self, ids: Iterable[UUID] | None = None) -> list[Movie]:
+    def movies(self, ids: Iterable[UUID] | None = None, *, mode: CatalogMode | None = None) -> list[Movie]:
         statement = select(MovieRow).options(joinedload(MovieRow.genres)).order_by(MovieRow.id)
         if ids is not None:
             statement = statement.where(MovieRow.id.in_(ids))
+        if mode is not None:
+            statement = statement.where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode]))
         return [movie_contract(row) for row in self.db.scalars(statement).unique()]
 
-    def genres(self) -> list[Genre]:
+    def genres(self, mode: CatalogMode) -> list[Genre]:
+        used = (select(MovieGenre.genre_slug).join(MovieRow)
+                .where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode])))
         return [
             Genre(slug=row.slug, name=row.name)
-            for row in self.db.scalars(select(GenreRow).order_by(GenreRow.name, GenreRow.slug))
+            for row in self.db.scalars(select(GenreRow).where(GenreRow.slug.in_(used)).order_by(GenreRow.name, GenreRow.slug))
         ]
 
 

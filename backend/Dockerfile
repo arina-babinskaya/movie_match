@@ -16,6 +16,14 @@ COPY backend/requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
 USER moviematch
 
+FROM development AS test
+USER root
+COPY backend/requirements-data.txt .
+RUN pip install --no-cache-dir -r requirements-data.txt
+COPY backend/scripts ./scripts
+COPY backend/tests ./tests
+USER moviematch
+
 FROM node:22-bookworm-slim AS web
 WORKDIR /web
 COPY frontend/package*.json ./

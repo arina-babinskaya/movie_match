@@ -2,6 +2,7 @@ from hashlib import sha256
 
 from pydantic import TypeAdapter
 
+from app.config import CatalogMode
 from app.contracts import Movie, MovieMatch, SearchRequest, SearchResponse
 from app.db.repositories import CatalogRepository
 from app.search.engine import CatalogSnapshot, SearchEngine, SearchUnavailable, matches_filters
@@ -9,8 +10,12 @@ from app.search.engine import CatalogSnapshot, SearchEngine, SearchUnavailable, 
 movie_list = TypeAdapter(list[Movie])
 
 
-def catalog_snapshot(catalog: CatalogRepository) -> CatalogSnapshot:
-    movies = catalog.movies()
+def catalog_snapshot(catalog: CatalogRepository, mode: CatalogMode) -> CatalogSnapshot:
+    movies = catalog.movies(mode=mode)
+    if not movies:
+        raise RuntimeError(f"The {mode} catalog is empty. Apply migrations and run "
+                           f"docker compose run --rm api python -m app.db.seed --catalog {mode}. "
+                           "For full mode, first prepare data/processed as described in README.md.")
     revision = sha256(movie_list.dump_json(movies)).hexdigest()
     return CatalogSnapshot(revision=revision, movies=tuple(movies))
 

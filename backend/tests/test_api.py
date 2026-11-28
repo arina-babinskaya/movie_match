@@ -6,13 +6,18 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.seed import seed_demo
+from app.contracts import Genre, Movie, SearchFilters, SearchRequest
+from app.db.models import MovieRow
+from app.db.repositories import CatalogRepository, VisitorRepository
+from app.db.seed import ImportStats, import_catalog, read_catalog, seed_demo
 from app.main import create_app
+from app.search.mock import MockSearchEngine
+from app.services import catalog_snapshot
 
 BACKEND = Path(__file__).parents[1]
 
@@ -43,7 +48,7 @@ def database_url():
 
 @pytest.fixture
 def client(database_url):
-    with TestClient(create_app(Settings(database_url=database_url))) as client:
+    with TestClient(create_app(Settings(database_url=database_url, catalog_mode="demo"))) as client:
         yield client
 
 
@@ -70,7 +75,7 @@ def test_catalog_search_health_and_validation(client):
 
 def test_isolated_favorites_and_history(client, database_url):
     path = "/api/v1"
-    with TestClient(create_app(Settings(database_url=database_url))) as visitor:
+    with TestClient(create_app(Settings(database_url=database_url, catalog_mode="demo"))) as visitor:
         assert visitor.post(f"{path}/session").status_code == 204
         response = client.post(f"{path}/search", json={"query": "космос"})
         movie_id = response.json()["results"][0]["movie_id"]
@@ -90,7 +95,7 @@ def test_isolated_favorites_and_history(client, database_url):
 
 
 def test_request_limits_and_production_cookie(database_url):
-    app = create_app(Settings(database_url=database_url, environment="production", search_rate_limit=2,
+    app = create_app(Settings(database_url=database_url, environment="production", catalog_mode="demo", search_rate_limit=2,
                               frontend_origins="https://movies.example"))
     with TestClient(app, base_url="https://movies.example") as client:
         response = client.post("/api/v1/session")
@@ -139,10 +144,75 @@ def build_unavailable_engine(snapshot):
 
 
 def test_external_search_factory_and_error_response(database_url):
-    settings = Settings(database_url=database_url, search_engine=f"{__name__}:build_unavailable_engine")
+    settings = Settings(database_url=database_url, catalog_mode="demo", search_engine=f"{__name__}:build_unavailable_engine")
     with TestClient(create_app(settings)) as client:
         response = client.post("/api/v1/search", json={"query": "космос"})
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "unavailable"
         assert "An internal detail" not in response.text
         assert client.get("/api/v1/history").json() == []
+
+
+def film(external_id="tmdb:157336", **changes):
+    movie = dict(id=uuid4(), external_id=external_id, title="Interstellar", original_title=None,
+                 overview="A crew travels through space.", genres=["sci-fi"], release_year=2014,
+                 rating=8.4, poster_url="https://image.tmdb.org/t/p/w500/example.jpg", original_language="en")
+    return Movie.model_validate(movie | changes)
+
+
+def test_rejects_missing_and_duplicate_catalog(tmp_path):
+    with pytest.raises(ValueError, match="preprocess_movies"):
+        read_catalog(tmp_path, "full")
+    (tmp_path / "genres.json").write_text('[{"slug":"sci-fi","name":"Science Fiction"}]', encoding="utf-8")
+    movie = film().model_dump_json()
+    path = tmp_path / "movies_catalog.json"
+    path.write_text(f"[{movie},{movie}]", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicated movie identifiers"):
+        read_catalog(tmp_path, "full")
+    path.write_text(f"[{movie}]", encoding="utf-8")
+    movies, genres = read_catalog(tmp_path, "full")
+    assert movies[0].external_id == "tmdb:157336" and genres[0].slug == "sci-fi"
+
+
+def test_full_startup_requires_import(database_url):
+    with pytest.raises(RuntimeError, match="catalog is empty.*app.db.seed"):
+        with TestClient(create_app(Settings(database_url=database_url, catalog_mode="full"))):
+            pytest.fail("Full mode silently started with demo records")
+
+
+def test_batch_import_preserves_uuid_genres_and_visitors(database_url):
+    engine = create_engine(Settings(database_url=database_url).sqlalchemy_url())
+    try:
+        with Session(engine) as db:
+            before = film(title="Old title", genres=["drama"])
+            genres = [Genre(slug=slug, name=name) for slug, name in (("sci-fi", "Фантастика"), ("drama", "Драма"))]
+            assert import_catalog(db, [before], genres) == ImportStats(added=1)
+            demo = catalog_snapshot(CatalogRepository(db), "demo").movies[0]
+            visitors = VisitorRepository(db)
+            session, token = visitors.create()
+            for saved in (before, demo):
+                visitors.add_favorite(session, saved.id)
+            visitors.record(session, SearchRequest(query="previous search"), 1)
+
+            incoming = film()
+            new = film("tmdb:27205", title="Inception", release_year=2010, rating=8.3, overview="A dream detective.")
+            assert incoming.id != before.id
+            assert import_catalog(db, [incoming, new], genres) == ImportStats(added=1, updated=1)
+            assert import_catalog(db, [incoming, new], genres) == ImportStats(unchanged=2)
+            assert db.scalar(select(func.count()).select_from(MovieRow)) == 8
+            assert visitors.identify(token) == session
+            assert {movie.id for movie in visitors.favorites(session)} == {before.id, demo.id}
+            assert [entry.request.query for entry in visitors.history(session)] == ["previous search"]
+
+            catalog = CatalogRepository(db)
+            snapshot = catalog_snapshot(catalog, "full")
+            assert {movie.id for movie in snapshot.movies} == {before.id, new.id}
+            assert next(movie for movie in snapshot.movies if movie.id == before.id).genres == ["sci-fi"]
+            assert len(catalog_snapshot(catalog, "demo").movies) == 6
+            assert {genre.slug for genre in catalog.genres("full")} == {"sci-fi"}
+            engine_mock = MockSearchEngine(snapshot)
+            [hit] = engine_mock.search("space travels", top_k=1, filters=SearchFilters(genres=["sci-fi"], year_from=2014, min_rating=8))
+            assert hit.movie_id == before.id and hit.rank == 1 and hit.score == 1
+            assert [hit.movie_id for hit in engine_mock.search("detective")] == [new.id]
+    finally:
+        engine.dispose()

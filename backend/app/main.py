@@ -1,6 +1,7 @@
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import perf_counter
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -20,7 +21,7 @@ from app.db.repositories import CatalogRepository
 from app.search.engine import SearchUnavailable, load_factory
 from app.services import SearchService, catalog_snapshot
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,17 +31,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(config.sqlalchemy_url(), pool_pre_ping=True)
         try:
+            started = perf_counter()
             with Session(engine) as db:
-                snapshot = catalog_snapshot(CatalogRepository(db))
+                snapshot = catalog_snapshot(CatalogRepository(db), config.catalog_mode)
             name = config.search_engine
+            loaded = perf_counter()
             app.state.search = SearchService(load_factory(name)(snapshot), name)
             app.state.sessions = sessionmaker(engine)
+            logger.info("Catalog %s: %d movies, snapshot %.2fs, %s index %.2fs", config.catalog_mode,
+                        len(snapshot.movies), loaded - started, name, perf_counter() - loaded)
+            del snapshot
             yield
         finally:
             engine.dispose()
 
     app = FastAPI(title="MovieMatch", version="1.0.0", lifespan=lifespan)
     app.state.secure_cookie = config.environment == "production"
+    app.state.catalog_mode = config.catalog_mode
     app.include_router(router)
     app.add_middleware(SearchLimits, requests_per_minute=config.search_rate_limit)
     origins = [origin.strip() for origin in config.frontend_origins.split(",") if origin.strip()]

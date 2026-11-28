@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from pydantic import TypeAdapter
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,11 @@ def main() -> None:
     engine = create_engine(Settings().sqlalchemy_url())
     try:
         with Session(engine) as db, db.begin():
-            seed_demo(db)
+            catalog_exists = db.scalar(
+                select(MovieRow.id).where(~MovieRow.external_id.startswith("demo:")).limit(1)
+            )
+            if catalog_exists is None:
+                seed_demo(db)
     finally:
         engine.dispose()
 

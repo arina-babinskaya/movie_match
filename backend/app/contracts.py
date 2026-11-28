@@ -1,8 +1,10 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from app.themes.contracts import ThemeDecision
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=50)]
 Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -32,6 +34,17 @@ class Movie(Contract):
         if len(genres) != len(set(genres)):
             raise ValueError("genres must be unique")
         return genres
+
+
+ImageURL = Annotated[str, StringConstraints(max_length=2048, pattern=r"^https?://[^\s]+$")]
+ContentType = Literal["movie", "series"]
+
+
+class CatalogMovie(Movie):
+    backdrop_url: ImageURL | None = None
+    content_type: ContentType | None = None
+    cached_poster_url: str | None = None
+    cached_backdrop_url: str | None = None
 
 
 class Genre(Contract):
@@ -66,13 +79,14 @@ class SearchResult(Contract):
 
 
 class MovieMatch(SearchResult):
-    movie: Movie
+    movie: CatalogMovie
 
 
 class SearchResponse(Contract):
     query: Query
     algorithm: str
     results: list[MovieMatch]
+    theme: ThemeDecision | None = None
 
 
 class FavoriteRequest(Contract):

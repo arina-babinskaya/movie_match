@@ -2,18 +2,19 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from app.api.limits import SearchLimits, error_response
 from app.api.routes import DB, ERROR, router
+from app.catalog.media import CACHE_NAME
 from app.config import Settings
 from app.contracts import Health
 from app.db.repositories import CatalogRepository
@@ -34,12 +35,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 snapshot = catalog_snapshot(CatalogRepository(db))
             name = config.search_engine
             app.state.search = SearchService(load_factory(name)(snapshot), name)
+            del snapshot
             app.state.sessions = sessionmaker(engine)
             yield
         finally:
             engine.dispose()
 
     app = FastAPI(title="MovieMatch", version="1.0.0", lifespan=lifespan)
+    app.state.image_cache_dir = config.image_cache_dir
     app.state.secure_cookie = config.environment == "production"
     app.include_router(router)
     app.add_middleware(SearchLimits, requests_per_minute=config.search_rate_limit)
@@ -78,6 +81,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def unavailable(request: Request, exc: Exception) -> JSONResponse:
         logger.error("Dependency unavailable (%s)", type(exc).__name__)
         return error_response(503, "unavailable", "Service temporarily unavailable")
+
+    @app.get("/media/{filename}", include_in_schema=False)
+    def media(filename: str) -> FileResponse:
+        directory = config.image_cache_dir
+        if directory is None or not CACHE_NAME.fullmatch(filename):
+            raise HTTPException(404, "Image not found")
+        path = directory / filename
+        if not path.is_file():
+            raise HTTPException(404, "Image not found")
+        return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
     if config.static_dir:
         app.mount("/", StaticFiles(directory=config.static_dir, html=True), name="frontend")

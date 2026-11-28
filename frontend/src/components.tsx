@@ -3,7 +3,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComponentPropsWithRef, FormEvent, ReactNode } from 'react'
-import type { Genre, Movie, SearchFilters } from './contracts.generated'
+import type { CatalogMovie, Genre, SearchFilters } from './contracts.generated'
 
 type ButtonProps = ComponentPropsWithRef<'button'>
 export function Button({ className = '', type = 'button', ...props }: ButtonProps) {
@@ -74,18 +74,22 @@ export function Badge({ children }: { children: ReactNode }) {
   return <span className="badge">{children}</span>
 }
 
-export function Poster({ movie }: { movie: Movie }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null)
-  return <div className="poster">
-    {movie.poster_url && movie.poster_url !== failedUrl
-      ? <img src={movie.poster_url} alt="" loading="lazy" referrerPolicy="no-referrer"
-          onError={() => setFailedUrl(movie.poster_url)} />
+export function Poster({ movie, backdrop = false }: { movie: CatalogMovie; backdrop?: boolean }) {
+  const [failed, setFailed] = useState<string[]>([])
+  const sources = backdrop
+    ? [movie.cached_backdrop_url, movie.cached_poster_url, movie.backdrop_url, movie.poster_url]
+    : [movie.cached_poster_url, movie.poster_url]
+  const source = sources.find((url): url is string => Boolean(url && !failed.includes(url)))
+  return <div className={`poster${backdrop ? ' detail-image' : ''}`}>
+    {source
+      ? <img src={source} alt="" loading="lazy" referrerPolicy="no-referrer"
+          onError={() => setFailed(previous => [...previous, source])} />
       : <Clapperboard size={42} strokeWidth={1} aria-hidden="true" />}
   </div>
 }
 
 export function MovieCard({ movie, genreNames, saved, pending, toggle }: {
-  movie: Movie
+  movie: CatalogMovie
   genreNames: Record<string, string>
   saved: boolean
   pending: boolean
@@ -101,7 +105,7 @@ export function MovieCard({ movie, genreNames, saved, pending, toggle }: {
     </div>
     <div className="card-body">
       <h3><a href={`#movie/${movie.id}`}>{movie.title}</a></h3>
-      <div className="movie-meta">{movie.release_year ?? 'Год неизвестен'}</div>
+      <div className="movie-meta">{[movie.release_year ?? 'Год неизвестен', movie.content_type === 'series' ? 'Сериал' : null].filter(Boolean).join(' · ')}</div>
       {movie.genres.length > 0 && <div className="badges">
         {movie.genres.map(genre => <Badge key={genre}>{genreNames[genre] ?? genre}</Badge>)}
       </div>}

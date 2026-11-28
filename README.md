@@ -1,8 +1,33 @@
 # MovieMatch
 
-MovieMatch — локальное веб-приложение для подбора фильмов по описанию сюжета, жанра или настроения. В прототипе поиск сравнивает слова запроса с демонстрационным каталогом. Данные приложения хранятся в локальной PostgreSQL.
+MovieMatch — локальное веб-приложение для подбора фильмов по описанию сюжета, жанра или настроения. По умолчанию поисковый адаптер сравнивает слова запроса с локальным каталогом TMDB. Оформление поиска выбирается по общему жанру результатов. Данные приложения хранятся в локальной PostgreSQL.
 
-## Первый запуск
+## Подготовка каталога и запуск
+
+Поместите `moviemovie-dataset.csv` в `data/`. Один раз установите зависимости backend в Python 3.13 и активируйте виртуальное окружение. Затем из корня проекта:
+
+```sh
+make prepare-data PYTHON=python
+make import-data
+make start
+```
+
+Если API уже запущен, выполните `make restart` после импорта. Для Horror введите **horror**, откройте фильтры и выберите «Ужасы». Для Animation введите **animation** и выберите «Анимация». Оба примера используют реальные жанры из PostgreSQL. Без подготовленного и импортированного каталога доступен деморежим на пустой базе.
+
+В Windows можно выполнить команды напрямую. Из `backend` в PowerShell:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m app.catalog.prepare --input ../data/moviemovie-dataset.csv --output ../data/processed/catalog.jsonl
+cd ..
+docker compose up -d --wait db
+docker compose run --rm --no-deps api sh -ec 'alembic upgrade head && python -m app.catalog.import_db /app/catalogue/processed/catalog.jsonl'
+docker compose up -d --wait --renew-anon-volumes
+```
+
+Если API на Windows уже работал, выполните `docker compose restart api`. Отдельное подключение к внешней БД не требуется. Офлайн-кеш можно подготовить командой `make cache-images PYTHON=python IMAGE_LIMIT=30`. [Подготовка данных и кеша](docs/dataset.md)
+
+## Ежедневный запуск
 
 Понадобятся Docker с Compose v2 и `make`. В Windows можно использовать терминал WSL2 с интеграцией Docker Desktop. Первый запуск загружает образы и зависимости. Если `make` недоступен, из корня проекта выполните `docker compose up -d --wait --renew-anon-volumes`.
 
@@ -10,7 +35,7 @@ MovieMatch — локальное веб-приложение для подбо�
 make start
 ```
 
-Откройте [интерфейс](http://localhost:5173), [Swagger](http://localhost:8000/docs) или [проверку состояния](http://localhost:8000/health). Попробуйте запрос **космос**. Разделы «Поиск», «Избранное» и «История» доступны из верхней панели. При переходе между ними текущая выдача сохраняется. При необходимости скопируйте `.env.example` в `.env` и задайте локальные параметры до первого запуска. Compose применяет миграции и добавляет демокаталог автоматически.
+Откройте [интерфейс](http://localhost:5173), [Swagger](http://localhost:8000/docs) или [проверку состояния](http://localhost:8000/health). Разделы «Поиск», «Избранное» и «История» доступны из верхней панели. При переходе между ними текущая выдача сохраняется. При необходимости скопируйте `.env.example` в `.env` и задайте локальные параметры до первого запуска. Compose применяет миграции и добавляет демокаталог, если реальный каталог ещё не импортирован.
 
 ## Ежедневная работа
 
@@ -61,8 +86,10 @@ backend/
     contracts.py         Pydantic-модели API и NLP
     api/                 HTTP, cookie, лимиты
     services.py          поиск и согласование каталога
+    catalog/             подготовка, импорт и кеш изображений
+    themes/              выбор темы по общему жанру
     db/                  SQLAlchemy, репозитории, загрузка демоданных
-    data/                каталог Movie JSON
+    data/                демонстрационные записи
     search/              интерфейс и демоадаптер
     nlp/                 пакет для реализаций участника 1
   alembic/               миграции PostgreSQL
@@ -70,11 +97,15 @@ backend/
   tests/                 pytest и интеграция с PostgreSQL
 frontend/
   src/                   React, TypeScript, Vite, Tailwind CSS, Lucide
+  src/themes/            реестр и визуальные токены жанров
+data/                    локальный CSV, JSONL и кеш изображений
 docs/                    архитектура, контракты и эксплуатация
 ```
 
 Участник 1 готовит датасет, индекс, поисковые алгоритмы и оценку качества. Участник 2 ведёт backend, БД, API, интерфейс и локальный запуск. Общие контракты обсуждаются совместно. ML-зависимости вынесены в `backend/requirements-ml.txt`.
 
+- [Датасет](docs/dataset.md)
+- [Жанровые темы](docs/themes.md)
 - [Архитектура](docs/architecture.md)
 - [Контракты и API](docs/contracts.md)
 - [База данных](docs/database.md)

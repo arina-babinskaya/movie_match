@@ -30,6 +30,7 @@ class MovieRow(Base):
     __table_args__ = (
         CheckConstraint("release_year BETWEEN 1870 AND 2200", name="ck_movies_year"),
         CheckConstraint("rating BETWEEN 0 AND 10", name="ck_movies_rating"),
+        CheckConstraint("content_type IN ('movie', 'series')", name="ck_movies_content_type"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -40,6 +41,9 @@ class MovieRow(Base):
     release_year: Mapped[int | None]
     rating: Mapped[float | None] = mapped_column(Float)
     poster_url: Mapped[str | None] = mapped_column(String(2048))
+    backdrop_url: Mapped[str | None] = mapped_column(String(2048))
+    content_type: Mapped[str | None] = mapped_column(String(6))
+    imdb_id: Mapped[str | None] = mapped_column(String(32))
     original_language: Mapped[str | None] = mapped_column(String(3))
     genres: Mapped[list[GenreRow]] = relationship(secondary="movie_genres", order_by="GenreRow.slug")
 

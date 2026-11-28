@@ -1,37 +1,66 @@
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from secrets import token_urlsafe
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.orm import Session, joinedload
 
-from app.contracts import Genre, HistoryEntry, Movie, SearchRequest
-from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieRow
+from app.catalog.media import cached_url
+from app.contracts import CatalogMovie, Genre, HistoryEntry, Movie, SearchRequest
+from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieGenre, MovieRow
 
 SESSION_LIFETIME = timedelta(days=30)
 
 
-def movie_contract(row: MovieRow) -> Movie:
-    return Movie(
-        id=row.id, external_id=row.external_id, title=row.title,
-        original_title=row.original_title, overview=row.overview,
-        genres=[genre.slug for genre in row.genres], release_year=row.release_year,
-        rating=row.rating, poster_url=row.poster_url, original_language=row.original_language,
+def movie_fields(row: MovieRow, genres: list[str]) -> dict[str, Any]:
+    return {
+        "id": row.id, "external_id": row.external_id, "title": row.title,
+        "original_title": row.original_title, "overview": row.overview, "genres": genres,
+        "release_year": row.release_year, "rating": row.rating,
+        "poster_url": row.poster_url, "original_language": row.original_language,
+    }
+
+
+def movie_contract(row: MovieRow, cache_dir: Path | None) -> CatalogMovie:
+    return CatalogMovie(
+        **movie_fields(row, [genre.slug for genre in row.genres]),
+        backdrop_url=row.backdrop_url, content_type=row.content_type,
+        cached_poster_url=cached_url(row.poster_url, cache_dir),
+        cached_backdrop_url=cached_url(row.backdrop_url, cache_dir),
     )
 
 
 class CatalogRepository:
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, cache_dir: Path | None = None) -> None:
         self.db = db
+        self.cache_dir = cache_dir
 
-    def movies(self, ids: Iterable[UUID] | None = None) -> list[Movie]:
-        statement = select(MovieRow).options(joinedload(MovieRow.genres)).order_by(MovieRow.id)
-        if ids is not None:
-            statement = statement.where(MovieRow.id.in_(ids))
-        return [movie_contract(row) for row in self.db.scalars(statement).unique()]
+    def movies(self, ids: Iterable[UUID]) -> list[CatalogMovie]:
+        statement = (
+            select(MovieRow).where(MovieRow.id.in_(ids))
+            .options(joinedload(MovieRow.genres)).order_by(MovieRow.id)
+        )
+        return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
+
+    def index_movies(self) -> Iterable[Movie]:
+        slugs = (
+            select(MovieGenre.movie_id, func.array_agg(
+                aggregate_order_by(MovieGenre.genre_slug, MovieGenre.genre_slug)
+            ).label("genres"))
+            .group_by(MovieGenre.movie_id)
+            .subquery()
+        )
+        statement = (
+            select(MovieRow, slugs.c.genres).outerjoin(slugs, slugs.c.movie_id == MovieRow.id)
+            .order_by(MovieRow.id).execution_options(yield_per=2000)
+        )
+        for row, genres in self.db.execute(statement):
+            yield Movie(**movie_fields(row, genres or []))
 
     def genres(self) -> list[Genre]:
         return [
@@ -41,8 +70,9 @@ class CatalogRepository:
 
 
 class VisitorRepository:
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, cache_dir: Path | None = None) -> None:
         self.db = db
+        self.cache_dir = cache_dir
 
     def identify(self, token: str | None) -> str | None:
         if token is None or len(token) != 43 or not token.isascii():
@@ -60,13 +90,13 @@ class VisitorRepository:
         self.db.flush()
         return session_id, token
 
-    def favorites(self, session_id: str) -> list[Movie]:
+    def favorites(self, session_id: str) -> list[CatalogMovie]:
         statement = (
             select(MovieRow).join(Favorite, Favorite.movie_id == MovieRow.id)
             .where(Favorite.session_id == session_id).options(joinedload(MovieRow.genres))
             .order_by(Favorite.created_at.desc(), Favorite.movie_id)
         )
-        return [movie_contract(row) for row in self.db.scalars(statement).unique()]
+        return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
 
     def add_favorite(self, session_id: str, movie_id: UUID) -> None:
         self.db.execute(

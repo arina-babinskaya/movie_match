@@ -40,7 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with Session(engine) as db:
                     snapshot = catalog_snapshot(CatalogRepository(db), config.catalog_mode)
                 loaded = perf_counter()
-                search = SearchService(load_factory(name, config)(snapshot), name)
+                search = SearchService(load_factory(name, config)(snapshot), name, config.catalog_mode)
                 logger.info("Catalog %s: %d movies, snapshot %.2fs, %s index %.2fs", config.catalog_mode,
                             len(snapshot.movies), loaded - started, name, perf_counter() - loaded)
                 return search
@@ -55,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.image_cache_dir = config.image_cache_dir
     app.state.secure_cookie = config.environment == "production"
     app.state.catalog_mode = config.catalog_mode
+    app.state.search_top_k = config.search_top_k
     app.include_router(router)
     app.add_middleware(SearchLimits, requests_per_minute=config.search_rate_limit)
     origins = [origin.strip() for origin in config.frontend_origins.split(",") if origin.strip()]

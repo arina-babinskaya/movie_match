@@ -1,0 +1,12 @@
+@import "@fontsource/cormorant-garamond/latin-600.css";
+@import "@fontsource/cormorant-garamond/latin-600-italic.css";
+@import "@fontsource/barlow-condensed/latin-700.css";
+@import "@fontsource-variable/nunito/wght.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
+
+:root {
+  --font-editorial: "Cormorant Garamond", Georgia, serif;
+  --font-rounded: "Nunito Variable", system-ui, sans-serif;
+  --font-geometric: "Space Grotesk Variable", system-ui, sans-serif;
+  --font-condensed: "Barlow Condensed", system-ui, sans-serif;
+}

@@ -1,6 +1,6 @@
 # MovieMatch
 
-MovieMatch — локальное приложение для подбора фильмов по смыслу запроса на русском и английском. Полный каталог использует предобученную модель `intfloat/multilingual-e5-small` и готовый E5-индекс. PostgreSQL хранит фильмы, историю и избранное. React отображает результаты, фильтры и жанровые темы.
+MovieMatch — локальное приложение для подбора фильмов по смыслу запроса на русском и английском. Полный каталог использует предобученную модель `intfloat/multilingual-e5-small` и готовый E5-индекс. PostgreSQL хранит фильмы, историю и избранное. React отображает выдачу, карточки и жанровые темы на английском. Названия и описания берутся из каталога.
 
 ## Запуск
 
@@ -10,7 +10,24 @@ MovieMatch — локальное приложение для подбора ф�
 docker compose up -d --wait
 ```
 
-Откройте [MovieMatch](http://localhost:8000) или [Swagger](http://localhost:8000/docs). Для поиска попробуйте «Фильм про космические путешествия и чёрные дыры».
+Откройте [MovieMatch](http://localhost:8000) или [Swagger](http://localhost:8000/docs). Для проверки поиска попробуйте `Interstellar` или `a story about space exploration`.
+
+### Обновление существующей базы
+
+Для существующего полного каталога пересоберите API и заполните подробности из актуального Parquet:
+
+```powershell
+docker compose build api
+docker compose stop api
+docker compose up -d --wait db
+docker compose run --rm --no-deps api alembic upgrade head
+docker compose run --rm --no-deps api python -m app.db.seed --catalog full --details-only
+docker compose up -d --wait api
+```
+
+`alembic upgrade head` применит `0003`, если база ещё на `0002`. Movie Details использует существующий JSONB `movies.details`. Команда `--details-only` обновляет этот JSONB у уже импортированных фильмов и сохраняет UUID, связи и ревизию NLP. E5-индекс на той же ревизии подходит для обновления. Для новой базы нужен полный импорт по инструкции ниже. [Схема БД](docs/database.md) · [Подробности импорта](docs/data-preprocessing.md#импорт-в-postgresql)
+
+`SEARCH_TOP_K` в `.env` задаёт размер семантической выборки от 1 до 50, по умолчанию 25. Точные совпадения дополняют эту выборку. [Порядок выдачи](docs/contracts.md#точное-название-и-размер-http-выдачи)
 
 ### Первый запуск с новой базой
 
@@ -56,6 +73,6 @@ docker compose up -d --wait
 
 - `backend/app` содержит HTTP API, контракты, импорт каталога, слой PostgreSQL, поиск и E5.
 - `backend/alembic` содержит миграции, `backend/scripts` — предобработку, индексацию, оценку и диагностические команды.
-- `frontend/src` содержит React-интерфейс, темы и сгенерированные контракты API.
+- `frontend/src` содержит React-интерфейс, английские тексты в `locale.ts`, полную карточку `MovieDetails`, темы и сгенерированные типы API.
 - `data` содержит локальный каталог, индекс и кеши.
 - `docs` содержит [архитектуру](docs/architecture.md), [контракты](docs/contracts.md), [схему БД](docs/database.md), [дизайн-систему](docs/design-system.md), [темы](docs/themes.md) и [план разработки](docs/development-plan.md).

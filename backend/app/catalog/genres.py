@@ -2,12 +2,11 @@ import re
 import unicodedata
 
 GENRE_NAMES = {
-    "action": "Боевик", "adventure": "Приключения", "animation": "Анимация",
-    "comedy": "Комедия", "crime": "Криминал", "documentary": "Документальный",
-    "drama": "Драма", "family": "Семейный", "fantasy": "Фэнтези", "history": "История",
-    "horror": "Ужасы", "music": "Музыка", "mystery": "Детектив", "romance": "Мелодрама",
-    "sci-fi": "Фантастика", "sport": "Спорт", "thriller": "Триллер", "tv-movie": "Телефильм",
-    "war": "Военный", "western": "Вестерн",
+    "action": "Action", "adventure": "Adventure", "animation": "Animation", "comedy": "Comedy",
+    "crime": "Crime", "documentary": "Documentary", "drama": "Drama", "family": "Family",
+    "fantasy": "Fantasy", "history": "History", "horror": "Horror", "music": "Music",
+    "mystery": "Mystery", "romance": "Romance", "sci-fi": "Science Fiction", "sport": "Sport",
+    "thriller": "Thriller", "tv-movie": "TV Movie", "war": "War", "western": "Western",
 }
 ALIASES = {"science-fiction": "sci-fi", "scifi": "sci-fi", "sports": "sport"}
 

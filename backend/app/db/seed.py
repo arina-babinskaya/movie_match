@@ -8,14 +8,18 @@ from pathlib import Path
 from uuid import uuid5
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import create_engine, delete, select, text, tuple_
+from sqlalchemy import bindparam, create_engine, delete, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.catalog.genres import GENRE_NAMES
 from app.catalog.identity import MOVIE_NAMESPACE
-from app.catalog.parquet import CATALOG_FILE, MOVIE_COLUMNS, PROCESSED, PreparedMovie, movie_from_row, parquet_rows
+from app.catalog.parquet import (
+    CATALOG_FILE, DETAIL_COLUMNS, MOVIE_COLUMNS, PROCESSED, PreparedMovie, details_from_row, movie_from_row, parquet_rows,
+    source_genre_order,
+)
+from app.catalog.titles import title_key
 from app.config import CATALOG_PREFIXES, CatalogMode, Settings
 from app.contracts import Genre, Movie
 from app.db.models import GenreRow, MovieGenre, MovieRow
@@ -24,7 +28,8 @@ from app.db.repositories import CATALOG_WRITE_LOCK, adopt_legacy_ids
 DATA = Path(__file__).resolve().parents[1] / "data"
 BATCH_SIZE = 500
 MOVIE_FIELDS = set(Movie.model_fields) - {"id", "external_id", "genres"}
-METADATA_FIELDS = {"backdrop_url", "content_type", "imdb_id"}
+METADATA_FIELDS = {"backdrop_url", "content_type", "imdb_id", "details"}
+TITLE_FIELDS = {"title_key", "original_title_key"}
 LOGGER = logging.getLogger(__name__)
 
 
@@ -42,14 +47,16 @@ def read_catalog(directory: Path, mode: CatalogMode) -> tuple[list[Movie], list[
             raise ValueError(f"Missing prepared catalog: {movie_path}. Run python -m scripts.preprocess_movies "
                              "or reuse the prepared Parquet catalog before importing.")
         movies, names, conflicts = [], {}, 0
-        for row in parquet_rows(movie_path, (*MOVIE_COLUMNS, "genre_names", "backdrop_url", "imdb_id")):
+        for row in parquet_rows(movie_path, (*MOVIE_COLUMNS, "genre_names", "backdrop_url", "imdb_id"),
+                                optional=(*DETAIL_COLUMNS.values(), "genre_names_original")):
             try:
                 movie = movie_from_row(row)
             except ValidationError:
                 # The preprocessor keeps contract conflicts in Parquet for diagnostics.
                 conflicts += 1
                 continue
-            movies.append(PreparedMovie(**movie.model_dump(), backdrop_url=row["backdrop_url"], imdb_id=row["imdb_id"]))
+            movies.append(PreparedMovie(**movie.model_dump(), backdrop_url=row["backdrop_url"], imdb_id=row["imdb_id"],
+                                        details=details_from_row(row), genre_order=source_genre_order(row)))
             labels = row["genre_names"]
             if not isinstance(labels, list) or len(labels) != len(movie.genres):
                 raise ValueError(f"Genre labels do not match slugs for {movie.external_id}")
@@ -79,6 +86,13 @@ def read_catalog(directory: Path, mode: CatalogMode) -> tuple[list[Movie], list[
     return movies, genres
 
 
+def metadata_payload(movie: PreparedMovie) -> dict:
+    result = movie.details.model_dump(mode="json", exclude_defaults=True) if movie.details else {}
+    if movie.genre_order:
+        result["genre_order"] = movie.genre_order
+    return result
+
+
 def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> ImportStats:
     """Insert missing data and update changed rows and genre links for supplied movies."""
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CATALOG_WRITE_LOCK})
@@ -90,7 +104,7 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
         ))
 
     stats = ImportStats()
-    fields_to_update = sorted(MOVIE_FIELDS | METADATA_FIELDS)
+    fields_to_update = sorted(MOVIE_FIELDS | METADATA_FIELDS | TITLE_FIELDS)
     columns = [getattr(MovieRow, field) for field in fields_to_update]
     for start in range(0, len(movies), BATCH_SIZE):
         batch = movies[start:start + BATCH_SIZE]
@@ -114,8 +128,12 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
             existing = prior.get(movie.external_id)
             fields = movie.model_dump(include=MOVIE_FIELDS)
             fields.update({field: existing._mapping[field] if existing else None for field in METADATA_FIELDS})
+            fields["title_key"] = title_key(movie.title)
+            fields["original_title_key"] = title_key(movie.original_title)
             if isinstance(movie, PreparedMovie):
-                fields.update(movie.model_dump(include=METADATA_FIELDS, exclude_none=True))
+                fields.update(movie.model_dump(mode="json", include=METADATA_FIELDS - {"details"}, exclude_none=True))
+                if details := metadata_payload(movie):
+                    fields["details"] = (fields["details"] or {}) | details
                 if fields["content_type"] is None:
                     fields["content_type"] = "movie"
             if existing is None or any(existing._mapping[key] != value for key, value in fields.items()):
@@ -151,6 +169,40 @@ def import_catalog(db: Session, movies: list[Movie], genres: list[Genre]) -> Imp
     return stats
 
 
+def backfill_details(db: Session, movies: list[Movie]) -> int:
+    """Refresh only JSONB metadata on existing full catalogue rows."""
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CATALOG_WRITE_LOCK})
+    table = MovieRow.__table__
+    statement = table.update().where(table.c.id == bindparam("target_id")).values(
+        details=bindparam("new_details", type_=table.c.details.type),
+    )
+    changed = 0
+    for start in range(0, len(movies), BATCH_SIZE):
+        metadata = {}
+        for movie in movies[start:start + BATCH_SIZE]:
+            if not isinstance(movie, PreparedMovie):
+                continue
+            if not re.fullmatch(r"tmdb:[1-9][0-9]*", movie.external_id):
+                continue
+            if details := metadata_payload(movie):
+                metadata[movie.external_id] = details
+                metadata[movie.external_id.replace("tmdb:", "tmdb:movie:", 1)] = details
+        if not metadata:
+            continue
+        changes = []
+        for row in db.execute(select(table.c.id, table.c.external_id, table.c.details).where(
+            table.c.external_id.in_(metadata)
+        )):
+            before = row.details or {}
+            after = before | metadata[row.external_id]
+            if before != after:
+                changes.append({"target_id": row.id, "new_details": after})
+        if changes:
+            db.execute(statement, changes)
+            changed += len(changes)
+    return changed
+
+
 def seed_demo(db: Session) -> ImportStats:
     return import_catalog(db, *read_catalog(DATA, "demo"))
 
@@ -161,14 +213,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", choices=tuple(CATALOG_PREFIXES), default=settings.catalog_mode)
     parser.add_argument("--input-dir", type=Path, help="directory with the full Parquet catalog or demo JSON fixtures")
+    parser.add_argument("--details-only", action="store_true", help="refresh metadata of existing full catalogue rows")
     args = parser.parse_args()
+    if args.details_only and args.catalog != "full":
+        parser.error("--details-only requires --catalog full")
     directory = args.input_dir or (PROCESSED if args.catalog == "full" else DATA)
     try:
         movies, genres = read_catalog(directory, args.catalog)
         engine = create_engine(settings.sqlalchemy_url())
         try:
             with Session(engine) as db, db.begin():
-                stats = import_catalog(db, movies, genres)
+                if args.details_only:
+                    changed = backfill_details(db, movies)
+                else:
+                    stats = import_catalog(db, movies, genres)
         finally:
             engine.dispose()
     except ValidationError as error:
@@ -179,8 +237,11 @@ def main() -> None:
         sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None)
         parser.exit(1, f"Catalog import could not commit ({type(error).__name__}, SQLSTATE {sqlstate or 'unknown'}). "
                     "Check the database connection, migration state and movie identifiers.\n")
-    LOGGER.info("Committed %s catalog: %d added, %d updated, %d unchanged (%d genres)",
-                args.catalog, stats.added, stats.updated, stats.unchanged, len(genres))
+    if args.details_only:
+        LOGGER.info("Updated details for %d existing movies", changed)
+    else:
+        LOGGER.info("Committed %s catalog: %d added, %d updated, %d unchanged (%d genres)",
+                    args.catalog, stats.added, stats.updated, stats.unchanged, len(genres))
 
 
 if __name__ == "__main__":

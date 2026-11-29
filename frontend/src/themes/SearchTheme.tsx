@@ -1,39 +1,44 @@
 import {
   BookOpen, Clapperboard, Compass, Heart, Landmark, Mountain, Music2, Orbit, ScanSearch,
-  Shield, Skull, Smile, Sparkles, Timer, WandSparkles, Zap,
+  Shield, Skull, Smile, Sparkles, Sun, Timer, WandSparkles, Zap,
 } from 'lucide-react'
 import type { GenreTheme } from '../contracts.generated'
+import { messages } from '../locale'
 
 const themes = {
-  default: { label: '', icon: Sparkles },
-  horror: { label: 'Ужасы', icon: Skull },
-  animation: { label: 'Анимация', icon: Sparkles },
-  'sci-fi': { label: 'Фантастика', icon: Orbit },
-  fantasy: { label: 'Фэнтези', icon: WandSparkles },
-  romance: { label: 'Романтика', icon: Heart },
-  comedy: { label: 'Комедия', icon: Smile },
-  action: { label: 'Боевик', icon: Zap },
-  noir: { label: 'Нуар', icon: ScanSearch },
-  sport: { label: 'Спорт', icon: Timer },
-  drama: { label: 'Драма', icon: Clapperboard },
-  documentary: { label: 'Документальный', icon: BookOpen },
-  historical: { label: 'Исторический', icon: Landmark },
-  music: { label: 'Музыка', icon: Music2 },
-  adventure: { label: 'Приключения', icon: Compass },
-  western: { label: 'Вестерн', icon: Mountain },
-  war: { label: 'Военный', icon: Shield },
-} satisfies Record<GenreTheme, { label: string; icon: typeof Sparkles }>
+  default: Sparkles,
+  horror: Skull,
+  animation: Sparkles,
+  family: Sun,
+  'sci-fi': Orbit,
+  fantasy: WandSparkles,
+  romance: Heart,
+  comedy: Smile,
+  action: Zap,
+  noir: ScanSearch,
+  sport: Timer,
+  drama: Clapperboard,
+  documentary: BookOpen,
+  historical: Landmark,
+  music: Music2,
+  adventure: Compass,
+  western: Mountain,
+  war: Shield,
+} satisfies Record<GenreTheme, typeof Sparkles>
 
-export function searchTheme(value: string | null | undefined): GenreTheme {
+export function supportedTheme(value: string | null | undefined): GenreTheme {
   return value && Object.hasOwn(themes, value) ? value as GenreTheme : 'default'
 }
 
-export function ThemeDecoration() {
-  return <div className="theme-decoration" aria-hidden="true"><span /><span /></div>
+export function ThemeDecoration({ theme, variant }: { theme: GenreTheme; variant?: 'detail' }) {
+  const Symbol = themes[theme]
+  return <div className={variant ? `theme-decoration theme-decoration--${variant}` : 'theme-decoration'} aria-hidden="true">
+    <span /><span /><Symbol className="theme-emblem" strokeWidth={.65} />
+  </div>
 }
 
 export function ThemeLabel({ theme, genre }: { theme: GenreTheme; genre?: string }) {
   if (theme === 'default') return null
-  const { icon: Icon, label } = themes[theme]
-  return <p className="theme-label"><Icon size={16} aria-hidden="true" />{genre ?? label}</p>
+  const Icon = themes[theme]
+  return <p className="theme-label"><Icon size={16} aria-hidden="true" />{genre ?? messages.theme[theme]}</p>
 }

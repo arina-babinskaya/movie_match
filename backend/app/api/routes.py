@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app.contracts import CatalogMovie, ErrorResponse, FavoriteRequest, Genre, HistoryEntry, SearchRequest, SearchResponse
+from app.contracts import CatalogMovie, ErrorResponse, FavoriteRequest, Genre, HistoryEntry, MovieDetails, SearchRequest, SearchResponse
 from app.db.models import MovieRow
 from app.db.repositories import SESSION_LIFETIME, CatalogRepository, VisitorRepository
 
@@ -47,6 +47,8 @@ def ensure_session(request: Request, response: Response, db: DB, token: SessionC
 def search_movies(
     body: SearchRequest, request: Request, response: Response, db: DB, token: SessionCookie = None
 ) -> SearchResponse:
+    if "top_k" not in body.model_fields_set:
+        body = body.model_copy(update={"top_k": request.app.state.search_top_k})
     result = request.app.state.search.search(body, CatalogRepository(db, request.app.state.image_cache_dir))
     visitors = VisitorRepository(db)
     session_id = ensure_visitor(visitors, token, request, response)
@@ -55,12 +57,12 @@ def search_movies(
     return result
 
 
-@router.get("/movies/{id}", operation_id="getMovie", responses={404: ERROR})
-def get_movie(id: UUID, request: Request, db: DB) -> CatalogMovie:
-    movies = CatalogRepository(db, request.app.state.image_cache_dir).movies([id])
-    if not movies:
+@router.get("/movies/{id}", operation_id="getMovie", responses={404: ERROR}, response_model_exclude_unset=True)
+def get_movie(id: UUID, request: Request, db: DB) -> MovieDetails:
+    movie = CatalogRepository(db, request.app.state.image_cache_dir).details(id)
+    if movie is None:
         raise HTTPException(404, "Movie not found")
-    return movies[0]
+    return movie
 
 
 @router.get("/genres", operation_id="getGenres")

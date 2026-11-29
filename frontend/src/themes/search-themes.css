@@ -25,7 +25,7 @@
 .theme-decoration span:nth-child(2) { top: 10%; left: 43%; width: 74%; opacity: .65; }
 @keyframes theme-in { from { opacity: 0; } to { opacity: 1; } }
 
-[data-search-theme="horror"] {
+[data-theme="horror"] {
   --color-background: #150b10;
   --color-ambient-deep: #48141f;
   --color-glow: #b52a4a;
@@ -45,11 +45,10 @@
   --theme-art: radial-gradient(ellipse at 69% 19%, #652137 0%, transparent 56%),
     radial-gradient(ellipse at 11% 66%, #381c26 0%, transparent 55%);
 }
-[data-search-theme="horror"] .compact-title { font-family: Georgia, serif; letter-spacing: .01em; }
-[data-search-theme="horror"] .theme-decoration span { width: 100%; top: 22%; transform: rotate(-9deg); filter: blur(2px); opacity: .62; }
-[data-search-theme="horror"] .theme-decoration span:nth-child(2) { top: 33%; opacity: .26; }
+[data-theme="horror"] .theme-decoration span { width: 100%; top: 22%; transform: rotate(-9deg); filter: blur(2px); opacity: .62; }
+[data-theme="horror"] .theme-decoration span:nth-child(2) { top: 33%; opacity: .26; }
 
-[data-search-theme="animation"], [data-search-theme="comedy"] {
+[data-theme="animation"], [data-theme="comedy"] {
   --theme-scheme: light;
   --color-paper: #2c2548;
   --color-background: #f7edf8;
@@ -75,16 +74,16 @@
     radial-gradient(ellipse at 20% 10%, #fbd5df, transparent 50%),
     radial-gradient(ellipse at 78% 72%, #f8dfe5, transparent 65%);
 }
-[data-search-theme="animation"] .theme-decoration span,
-[data-search-theme="comedy"] .theme-decoration span {
+[data-theme="animation"] .theme-decoration span,
+[data-theme="comedy"] .theme-decoration span {
   width: 21%; aspect-ratio: 1; top: 6%; left: 78%;
   border-color: #fff9; border-width: 12px; transform: rotate(-18deg);
   box-shadow: 0 14px 36px #8069a41f;
 }
-[data-search-theme="animation"] .theme-decoration span:nth-child(2),
-[data-search-theme="comedy"] .theme-decoration span:nth-child(2) { width: 13%; left: 4%; top: 23%; }
-[data-search-theme="animation"] .movie-card, [data-search-theme="comedy"] .movie-card { --radius-panel: 1.5rem; }
-[data-search-theme="comedy"] {
+[data-theme="animation"] .theme-decoration span:nth-child(2),
+[data-theme="comedy"] .theme-decoration span:nth-child(2) { width: 13%; left: 4%; top: 23%; }
+[data-theme="animation"] .movie-card, [data-theme="comedy"] .movie-card { --radius-panel: 1.5rem; }
+[data-theme="comedy"] {
   --color-background: #fff7e1;
   --color-surface: #fffaf1;
   --color-elevated: #fae9c4;
@@ -103,7 +102,7 @@
     radial-gradient(ellipse at 68% 78%, #ffec9e, transparent 65%);
 }
 
-[data-search-theme="sci-fi"] {
+[data-theme="sci-fi"] {
   --color-background: #071522; --color-ambient-deep: #122d4a; --color-glow: #4b8ff6;
   --color-surface: #0e2237; --color-elevated: #18314a; --color-edge: #2b4860;
   --color-control-edge: #5786a2; --color-selected: #214762; --color-muted: #a8c3d7;
@@ -113,7 +112,7 @@
     radial-gradient(circle at 74% 9%, #c5eafd90 1px, transparent 2px) 0 0 / 193px 187px,
     radial-gradient(ellipse at 76% 27%, #1a436a, transparent 62%);
 }
-[data-search-theme="fantasy"] {
+[data-theme="fantasy"] {
   --color-background: #10211d; --color-ambient-deep: #263c2a; --color-glow: #419462;
   --color-surface: #1a2f27; --color-elevated: #253d31; --color-edge: #3a5544;
   --color-control-edge: #748d72; --color-selected: #395447; --color-muted: #b5c9b1;
@@ -122,7 +121,7 @@
   --theme-art: radial-gradient(circle at 18% 28%, #e9cf775d 1px, transparent 2.5px) 0 0 / 131px 97px,
     radial-gradient(ellipse at 70% 20%, #3e5734, transparent 61%), radial-gradient(ellipse at 14% 57%, #214535, transparent 60%);
 }
-[data-search-theme="romance"] {
+[data-theme="romance"] {
   --color-background: #271820; --color-ambient-deep: #52313a; --color-glow: #bd6575;
   --color-surface: #34232b; --color-elevated: #473039; --color-edge: #61434e;
   --color-control-edge: #a87487; --color-selected: #603e4d; --color-muted: #d4b8be;
@@ -130,7 +129,7 @@
   --color-action: #f4b0bc; --color-action-hover: #ffd0cc; --color-on-action: #352029;
   --theme-art: radial-gradient(ellipse at 72% 22%, #784657, transparent 60%), radial-gradient(ellipse at 17% 53%, #633c42, transparent 50%);
 }
-[data-search-theme="action"], [data-search-theme="sport"] {
+[data-theme="action"], [data-theme="sport"] {
   --color-background: #191c22; --color-ambient-deep: #413424; --color-glow: #cf7938;
   --color-surface: #27292d; --color-elevated: #343436; --color-edge: #514a43;
   --color-control-edge: #958572; --color-selected: #504030; --color-muted: #d1c3b5;
@@ -139,9 +138,9 @@
   --theme-art: repeating-linear-gradient(141deg, transparent 0 44px, #f2b87515 45px 46px, transparent 47px 99px),
     radial-gradient(ellipse at 74% 13%, #624532, transparent 68%);
 }
-[data-search-theme="action"] .theme-decoration span,
-[data-search-theme="sport"] .theme-decoration span { border-radius: 0; transform: skew(-38deg); opacity: .45; }
-[data-search-theme="sport"] {
+[data-theme="action"] .theme-decoration span,
+[data-theme="sport"] .theme-decoration span { border-radius: 0; transform: skew(-38deg); opacity: .45; }
+[data-theme="sport"] {
   --color-background: #101e25; --color-ambient-deep: #243b38; --color-glow: #35a06e;
   --color-surface: #172b31; --color-elevated: #233a41; --color-edge: #3b5755;
   --color-control-edge: #65907a; --color-selected: #315746; --color-muted: #b3cbbf;
@@ -150,7 +149,7 @@
   --theme-art: repeating-linear-gradient(115deg, transparent 0 104px, #99e3b32a 105px 107px, transparent 108px 190px),
     radial-gradient(ellipse at 76% 11%, #285840, transparent 69%);
 }
-[data-search-theme="noir"] {
+[data-theme="noir"] {
   --color-background: #16191c; --color-ambient-deep: #323033; --color-glow: #918161;
   --color-surface: #25282b; --color-elevated: #333337; --color-edge: #504f51;
   --color-control-edge: #918576; --color-selected: #51483b; --color-muted: #c6c1b6;
@@ -159,42 +158,42 @@
   --theme-art: repeating-linear-gradient(103deg, transparent 0 22px, #c5c0a513 23px 24px, transparent 25px 64px),
     radial-gradient(ellipse at 75% 12%, #554c3c, transparent 62%);
 }
-[data-search-theme="noir"] .theme-decoration span { display: none; }
+[data-theme="noir"] .theme-decoration span { display: none; }
 
-[data-search-theme="drama"], [data-search-theme="historical"], [data-search-theme="western"] {
+[data-theme="drama"], [data-theme="historical"], [data-theme="western"] {
   --color-background: #241f24; --color-ambient-deep: #413237; --color-glow: #9c6c70;
   --color-surface: #322930; --color-elevated: #44373c; --color-edge: #5b4950;
   --color-control-edge: #957983; --color-selected: #59434c; --color-muted: #ccbdc1;
   --color-accent: #e3aeb5; --color-accent-light: #f7d5d2; --color-focus: #f1c2c8;
   --color-action: #eab8bd; --color-action-hover: #f9d2d3; --color-on-action: #35242b;
 }
-[data-search-theme="historical"], [data-search-theme="western"] {
+[data-theme="historical"], [data-theme="western"] {
   --color-background: #2d211a; --color-ambient-deep: #483427; --color-glow: #ad754e;
   --color-surface: #382a21; --color-elevated: #493729; --color-edge: #665041;
   --color-control-edge: #a68771; --color-selected: #5d4434; --color-muted: #d2bdb0;
   --color-accent: #e3ac76; --color-accent-light: #f7ddac; --color-focus: #f1c896;
   --color-action: #edbe8b; --color-action-hover: #f9d8ac; --color-on-action: #35251c;
 }
-[data-search-theme="western"] {
+[data-theme="western"] {
   --color-background: #34221b; --color-action: #f4b78a;
   --theme-art: radial-gradient(ellipse at 75% 20%, #83533d, transparent 62%),
     linear-gradient(8deg, #5e3b28 0%, transparent 34%);
 }
-[data-search-theme="documentary"], [data-search-theme="war"] {
+[data-theme="documentary"], [data-theme="war"] {
   --color-background: #182325; --color-ambient-deep: #273638; --color-glow: #668c8c;
   --color-surface: #263234; --color-elevated: #334144; --color-edge: #4f6061;
   --color-control-edge: #829595; --color-selected: #3e5555; --color-muted: #bacdcd;
   --color-accent: #b4d4d3; --color-accent-light: #def1f0; --color-focus: #d3edec;
   --color-action: #c0d9d8; --color-action-hover: #e1f2f0; --color-on-action: #243232;
 }
-[data-search-theme="war"] {
+[data-theme="war"] {
   --color-background: #20281f; --color-ambient-deep: #394131; --color-glow: #7e8a59;
   --color-surface: #2c3529; --color-elevated: #3c4433; --color-edge: #565f48;
   --color-control-edge: #899477; --color-selected: #48543c; --color-muted: #c5ccb6;
   --color-accent: #ccdc9a; --color-accent-light: #e6ecbe; --color-focus: #e2ebb3;
   --color-action: #d0deab; --color-action-hover: #e7efce; --color-on-action: #293021;
 }
-[data-search-theme="music"] {
+[data-theme="music"] {
   --color-background: #21162f; --color-ambient-deep: #392447; --color-glow: #a44aae;
   --color-surface: #30223f; --color-elevated: #433052; --color-edge: #594269;
   --color-control-edge: #9c76aa; --color-selected: #594266; --color-muted: #d2bad9;
@@ -203,7 +202,7 @@
   --theme-art: repeating-linear-gradient(90deg, transparent 0 7%, #dc8fd113 7% 7.3%, transparent 7.3% 12%),
     radial-gradient(ellipse at 67% 34%, #5b2e6b, transparent 70%);
 }
-[data-search-theme="adventure"] {
+[data-theme="adventure"] {
   --color-background: #152b2c; --color-ambient-deep: #29423d; --color-glow: #438f77;
   --color-surface: #213b3b; --color-elevated: #2d4b47; --color-edge: #477062;
   --color-control-edge: #7b9b80; --color-selected: #415d44; --color-muted: #bdd1c0;
@@ -217,4 +216,154 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .theme-decoration { animation: none; }
+}
+
+/* Display fonts, geometry and motion inherit from the same page scope as the palette. */
+[data-theme] {
+  color: var(--color-paper);
+  color-scheme: var(--theme-scheme, dark);
+  --font-display: var(--font-interface);
+  --font-heading-weight: 650;
+  --heading-letter-spacing: -.035em;
+}
+[data-theme] .site-header {
+  background: var(--theme-nav, color-mix(in srgb, var(--color-background) 82%, var(--color-surface)));
+  box-shadow: inset 0 -1px var(--color-edge);
+  transition: background-color .28s, color .2s;
+}
+[data-theme] .site-header .nav-link[aria-current="page"] { background: var(--color-selected); }
+[data-theme] .compact-title,
+[data-theme] .results .section-bar h2 {
+  font-family: var(--font-display);
+  font-weight: var(--font-heading-weight);
+  letter-spacing: var(--heading-letter-spacing);
+}
+.theme-emblem {
+  position: absolute;
+  width: clamp(7rem, 21vw, 20rem);
+  height: auto;
+  top: 2rem;
+  right: 4%;
+  color: var(--color-accent-light);
+  opacity: .12;
+  transform: rotate(-13deg);
+}
+[data-theme="default"] .theme-emblem { display: none; }
+[data-theme="horror"],
+[data-theme="fantasy"],
+[data-theme="romance"],
+[data-theme="noir"],
+[data-theme="historical"],
+[data-theme="western"] {
+  --font-display: var(--font-editorial);
+  --font-heading-weight: 600;
+  --heading-letter-spacing: 0;
+}
+[data-theme="horror"] {
+  --theme-nav: #210e16;
+  --radius-panel: .6rem;
+  --radius-control: .4rem;
+  --heading-letter-spacing: .055em;
+}
+[data-theme="horror"] .compact-title { text-transform: uppercase; font-size: clamp(2.4rem, 5.5vw, 4.1rem); }
+[data-theme="horror"] .search-form { border-block-end: 2px solid var(--color-glow); }
+[data-theme="horror"] .theme-emblem { opacity: .09; }
+[data-theme="horror"] .theme-decoration span {
+  border-width: 1px 0 0;
+  box-shadow: 0 -12px 35px #e45c7522;
+  animation: mist 13s ease-in-out infinite alternate;
+}
+@keyframes mist { to { transform: translateX(-8%) translateY(12%) rotate(4deg); opacity: .27; } }
+
+[data-theme="animation"], [data-theme="family"], [data-theme="comedy"] {
+  --font-display: var(--font-rounded);
+  --font-heading-weight: 830;
+  --heading-letter-spacing: -.025em;
+  --radius-panel: 1.55rem;
+  --radius-control: 1.15rem;
+}
+[data-theme="animation"] { --theme-nav: #fff2fa; }
+[data-theme="animation"] .theme-emblem, [data-theme="comedy"] .theme-emblem {
+  top: 5%;
+  opacity: .13;
+  animation: float 7s ease-in-out infinite alternate;
+}
+@keyframes float { to { transform: translateY(16px) rotate(-5deg); } }
+
+[data-theme="family"] {
+  --theme-scheme: light;
+  --theme-nav: #fff5db;
+  --color-background: #fff4d8;
+  --color-paper: #2d352d;
+  --color-deep-black: #a7874e;
+  --color-ambient-deep: #f1dfb2;
+  --color-glow: #f8c369;
+  --color-aurora-blue: #a3c9bf;
+  --color-accent: #885724;
+  --color-accent-light: #694315;
+  --color-focus: #644b24;
+  --color-muted: #645840;
+  --color-surface: #fffaf0;
+  --color-elevated: #faecc8;
+  --color-edge: #e5d0a3;
+  --color-control-edge: #9d8056;
+  --color-selected: #efdbac;
+  --color-action: #72531f;
+  --color-action-hover: #5c4011;
+  --color-on-action: #fffaf0;
+  --color-error: #8d2140;
+  --shadow-panel: 0 16px 46px #66532320;
+  --theme-art: radial-gradient(ellipse at 88% 12%, #f7d481, transparent 52%),
+    radial-gradient(ellipse at 21% 49%, #f6e5ba, transparent 66%),
+    radial-gradient(ellipse at 76% 72%, #dee9d0, transparent 62%);
+}
+[data-theme="family"] .theme-decoration span {
+  width: 36%;
+  transform: rotate(18deg);
+  aspect-ratio: 1;
+  left: 73%;
+  top: 12%;
+  border: 1px solid #926e3538;
+}
+[data-theme="family"] .theme-decoration span:nth-child(2) { left: 76%; top: 14%; }
+[data-theme="family"] .theme-emblem { top: 6%; right: 9%; opacity: .15; }
+
+[data-theme="sci-fi"], [data-theme="documentary"], [data-theme="music"] {
+  --font-display: var(--font-geometric);
+  --font-heading-weight: 700;
+}
+[data-theme="sci-fi"] {
+  --theme-nav: #091b2e;
+  --radius-panel: .7rem;
+  --radius-control: .46rem;
+  --heading-letter-spacing: .035em;
+}
+[data-theme="sci-fi"] .theme-emblem { color: var(--color-accent); top: 4%; }
+[data-theme="sci-fi"] .card-media { border-bottom: 1px solid var(--color-control-edge); }
+[data-theme="fantasy"] .theme-emblem { opacity: .18; }
+[data-theme="romance"] .compact-title { font-style: italic; }
+[data-theme="noir"] .compact-title { font-variant-caps: small-caps; }
+[data-theme="noir"] .theme-emblem { opacity: .06; }
+
+[data-theme="action"],
+[data-theme="sport"],
+[data-theme="war"],
+[data-theme="adventure"] {
+  --font-display: var(--font-condensed);
+  --font-heading-weight: 700;
+  --heading-letter-spacing: .055em;
+  --radius-panel: .65rem;
+  --radius-control: .45rem;
+}
+[data-theme="action"] .compact-title,
+[data-theme="sport"] .compact-title { text-transform: uppercase; }
+[data-theme="action"] .search-form { border-inline-start: 4px solid var(--color-action); }
+[data-theme="sport"] .search-form { border-inline-start: 4px solid var(--color-accent); }
+[data-theme="sport"] .theme-emblem { transform: rotate(-23deg); }
+
+@media (max-width: 41rem) {
+  .theme-emblem { right: 1%; top: 4%; opacity: .07; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-decoration span, .theme-emblem { animation: none !important; }
 }

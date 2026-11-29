@@ -2,7 +2,7 @@
 
 COMPOSE ?= docker compose
 PYTHON ?= python3
-CSV_SOURCE ?= ../data/moviemovie-dataset.csv.csv
+CSV_SOURCE ?= ../data/moviemovie-dataset.csv
 IMAGE_LIMIT ?= 30
 
 .PHONY: start dev stop restart build down logs status migrate import prepare-data cache-images test test-data semantic-index semantic-evaluate semantic-test help

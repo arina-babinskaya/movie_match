@@ -53,7 +53,7 @@ def nonnegative(value: str) -> int:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=REPO / "data/moviemovie-dataset.csv.csv")
+    parser.add_argument("--input", type=Path, default=REPO / "data/moviemovie-dataset.csv")
     parser.add_argument("--output-dir", type=Path, default=REPO / "data/processed")
     parser.add_argument("--min-votes", type=nonnegative, default=10)
     parser.add_argument("--min-overview-length", type=nonnegative, default=30)

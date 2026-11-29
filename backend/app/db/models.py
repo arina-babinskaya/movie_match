@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -31,12 +32,17 @@ class MovieRow(Base):
         CheckConstraint("release_year BETWEEN 1870 AND 2200", name="ck_movies_year"),
         CheckConstraint("rating BETWEEN 0 AND 10", name="ck_movies_rating"),
         CheckConstraint("content_type IN ('movie', 'series')", name="ck_movies_content_type"),
+        Index("ix_movies_title_key", "title_key", postgresql_using="hash"),
+        Index("ix_movies_original_title_key", "original_title_key", postgresql_using="hash"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     external_id: Mapped[str] = mapped_column(String(200), unique=True)
     title: Mapped[str] = mapped_column(String(500))
     original_title: Mapped[str | None] = mapped_column(String(500))
+    title_key: Mapped[str | None] = mapped_column(Text, deferred=True)
+    original_title_key: Mapped[str | None] = mapped_column(Text, deferred=True)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     overview: Mapped[str | None] = mapped_column(Text)
     release_year: Mapped[int | None]
     rating: Mapped[float | None] = mapped_column(Float)
@@ -71,7 +77,7 @@ class History(Base):
     __tablename__ = "search_history"
     __table_args__ = (
         Index("ix_history_session_created", "session_id", "created_at"),
-        CheckConstraint("result_count BETWEEN 0 AND 50", name="ck_history_result_count"),
+        CheckConstraint("result_count >= 0", name="ck_history_result_count"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

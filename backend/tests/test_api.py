@@ -3,8 +3,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-import pyarrow as pa
-import pyarrow.parquet as pq
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -68,7 +66,11 @@ def test_catalog_search_health_and_validation(client):
     match, = data["results"]
     assert match["rank"] == 1
     assert match["movie_id"] == match["movie"]["id"]
-    assert client.get(f'/api/v1/movies/{match["movie_id"]}').json() == match["movie"]
+    detail = client.get(f'/api/v1/movies/{match["movie_id"]}').json()
+    movie_theme = detail.pop("theme")
+    assert movie_theme["strategy"] == "first_genre"
+    assert "genre_count" not in movie_theme and "total_results" not in movie_theme
+    assert detail == match["movie"]
     assert client.get(f"/api/v1/movies/{uuid4()}").status_code == 404
     assert client.get("/api/v1/movies/bad").status_code == 422
     assert client.post("/api/v1/search", json={"query": " "}).json()["error"]["code"] == "validation_error"
@@ -163,6 +165,12 @@ def film(external_id="tmdb:157336", **changes):
     return Movie.model_validate(movie | changes)
 
 
+def write_parquet(path, rows):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    pq.write_table(pa.Table.from_pylist(rows), path)
+
+
 def test_rejects_missing_and_duplicate_catalog(tmp_path):
     with pytest.raises(ValueError, match="preprocess_movies"):
         read_catalog(tmp_path, "full")
@@ -170,13 +178,13 @@ def test_rejects_missing_and_duplicate_catalog(tmp_path):
         "genre_names": ["Science Fiction"], "backdrop_url": None, "imdb_id": "tt0816692",
     }
     path = tmp_path / CATALOG_FILE
-    pq.write_table(pa.Table.from_pylist([movie, movie]), path)
+    write_parquet(path, [movie, movie])
     with pytest.raises(ValueError, match="duplicated movie identifiers"):
         read_catalog(tmp_path, "full")
-    pq.write_table(pa.Table.from_pylist([movie, movie | {"id": str(uuid4()), "external_id": "tmdb:1", "title": ""}]), path)
+    write_parquet(path, [movie, movie | {"id": str(uuid4()), "external_id": "tmdb:1", "title": ""}])
     movies, genres = read_catalog(tmp_path, "full")
     assert len(movies) == 1 and movies[0].external_id == "tmdb:157336" and movies[0].imdb_id == "tt0816692"
-    assert genres[0].slug == "sci-fi" and genres[0].name == "Фантастика"
+    assert genres[0].slug == "sci-fi" and genres[0].name == "Science Fiction"
 
 
 def test_full_startup_requires_import(database_url):
@@ -244,11 +252,12 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
     movie_id = uuid4()
     rows = [
         dict(id=str(movie_id), external_id="tmdb:157336", title="Interstellar", genres=["horror", "thriller"],
-             genre_names=["Horror", "Thriller"], imdb_id="tt0816692", **common),
+             genre_names=["Horror", "Thriller"], imdb_id="tt0816692",
+             release_date="2014-11-05", tmdb_vote_count=2000, cast=["An Actor"], runtime=169, **common),
         dict(id=str(uuid4()), external_id="tmdb:77", title="The Fog", genres=["horror", "mystery"],
              genre_names=["Horror", "Mystery"], imdb_id=None, **common),
     ]
-    pq.write_table(pa.Table.from_pylist(rows), tmp_path / CATALOG_FILE)
+    write_parquet(tmp_path / CATALOG_FILE, rows)
     engine = create_engine(database_url)
     try:
         with Session(engine) as db:
@@ -272,6 +281,7 @@ def test_import_keeps_uuid_relations_and_resolves_catalogue_genres(database_url,
             assert {movie.id for movie in snapshot.movies} == {movie_id, legacy.id}
             assert len(catalog_snapshot(repository, "demo").movies) == 6
             assert visitors.history(session_id)[0].request.query == "previous"
+            assert repository.details(movie_id).details.cast == ["An Actor"]
             favorites = {favorite.id: favorite for favorite in visitors.favorites(session_id)}
             assert favorites[old_id].external_id == "demo:interstellar"
             assert favorites[legacy.id].external_id == "tmdb:77"
@@ -332,3 +342,122 @@ def test_semantic_mode_uses_one_factory_and_hydrates_ranked_ids(database_url, tm
             assert result["results"][0]["score"] == 0.73
         assert len(client.get("/api/v1/history").json()) == 2
     assert started == [settings]
+
+
+def test_title_lookup_job_and_expanded_movie_endpoint(database_url):
+    from sqlalchemy import select
+    from app.catalog.parquet import PreparedMovie
+    from app.contracts import MovieMetadata
+
+    settings = Settings(database_url=database_url, catalog_mode="demo", search_top_k=15)
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            repository = CatalogRepository(db)
+            snapshot = catalog_snapshot(repository, "demo")
+            interstellar = next(movie for movie in snapshot.movies if movie.original_title == "Interstellar")
+            assert repository.exact_title_ids(" ＩＮＴＥＲＳＴＥＬＬＡＲ! ", "demo") == [interstellar.id]
+            assert repository.exact_title_ids("movies like Interstellar", "demo") == []
+            richer = PreparedMovie(**interstellar.model_dump(), details=MovieMetadata(
+                runtime=169, vote_count=32000, cast=["Matthew McConaughey"], directors=["Christopher Nolan"],
+            ))
+            assert import_catalog(db, [richer], []).updated == 1
+            assert import_catalog(db, [richer], []).unchanged == 1
+            assert repository.details(interstellar.id).details.cast == ["Matthew McConaughey"]
+            assert catalog_snapshot(repository, "demo").revision == snapshot.revision
+            db.rollback()
+
+        with TestClient(create_app(settings)) as app_client:
+            data = app_client.post("/api/v1/search", json={"query": "  INTERSTELLAR. "}).json()
+            first = data["results"][0]
+            assert first["movie_id"] == str(interstellar.id) and first["match_type"] == "exact_title"
+            assert sum(hit["movie_id"] == str(interstellar.id) for hit in data["results"]) == 1
+            assert app_client.get("/api/v1/history").json()[0]["request"]["top_k"] == 15
+            absent = app_client.post("/api/v1/search", json={"query": "Interstellar", "filters": {"year_to": 2000}}).json()
+            assert all(hit["movie_id"] != str(interstellar.id) for hit in absent["results"])
+            old = app_client.get(f"/api/v1/movies/{interstellar.id}").json()
+            assert "details" not in old and "poster_url" in old and "backdrop_url" in old
+        with Session(engine) as db:
+            assert db.scalar(select(MovieRow.id).where(MovieRow.id == interstellar.id)) == interstellar.id
+    finally:
+        engine.dispose()
+
+
+def test_sql_title_lookup_preserves_all_editions_and_catalog_scope(database_url):
+    first = film("tmdb:101", title="Spider–Man", release_year=2002)
+    second = film("tmdb:102", title="Spider Man", release_year=2012)
+    translated = film("tmdb:103", title="Different title", original_title="Spider Man", release_year=2020)
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            import_catalog(db, [first, second, translated], [Genre(slug="sci-fi", name="Science Fiction")])
+            repo = CatalogRepository(db)
+            assert repo.exact_title_ids("  SPIDER  MAN! ", "full") == [second.id, first.id, translated.id]
+            assert repo.exact_title_ids("movies like Spider Man", "full") == []
+            assert repo.exact_title_ids("Spider Man", "demo") == []
+            visitor = VisitorRepository(db)
+            session, _ = visitor.create()
+            visitor.record(session, SearchRequest(query="Spider Man"), 53)
+            assert visitor.history(session)[0].result_count == 53
+            db.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_details_backfill_preserves_catalog_and_references(database_url):
+    from app.contracts import MovieMetadata
+    from app.db.seed import backfill_details
+
+    original = film("tmdb:190", title="Existing Science Film", genres=["drama", "sci-fi"])
+    fallback = film("tmdb:191", title="Unclassified Film", genres=[])
+    genres = [Genre(slug="drama", name="Drama"), Genre(slug="sci-fi", name="Science Fiction")]
+    enriched = PreparedMovie(**original.model_dump(), genre_order=["sci-fi", "drama"], details=MovieMetadata(
+        cast=["First Actor", "Second Actor"], imdb_rating=8.2, spoken_languages=["English"], budget=125000,
+        release_date="2009-05-29",
+    ))
+    changed_input = enriched.model_copy(update={"id": uuid4(), "title": "Source changed"})
+    unknown = enriched.model_copy(update={"external_id": "tmdb:192"})
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            import_catalog(db, [original, fallback], genres)
+            repository = CatalogRepository(db)
+            before = catalog_snapshot(repository, "full")
+            visitors = VisitorRepository(db)
+            session_id, _ = visitors.create()
+            visitors.add_favorite(session_id, original.id)
+            visitors.record(session_id, SearchRequest(query="previous"), 1)
+            assert backfill_details(db, [changed_input, unknown]) == 1
+            assert backfill_details(db, [changed_input, unknown]) == 0
+            assert catalog_snapshot(repository, "full").revision == before.revision
+            assert visitors.history(session_id)[0].request.query == "previous"
+            assert visitors.favorites(session_id)[0].id == original.id
+
+            detail = repository.details(original.id)
+            assert detail.id == original.id and detail.title == original.title
+            assert detail.genres == ["sci-fi", "drama"] and detail.theme.theme_id == "sci-fi"
+            assert detail.details.cast == ["First Actor", "Second Actor"]
+            assert detail.details.imdb_rating == 8.2
+            assert detail.details.spoken_languages == ["English"]
+            assert detail.details.budget == 125000
+            assert repository.movies([original.id])[0].genres == ["drama", "sci-fi"]
+            assert repository.details(fallback.id).details is None
+            assert repository.details(fallback.id).theme.theme_id == "default"
+            db.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_search_theme_priority_in_http_response(client):
+    body = {"query": "A horror movie about космос"}
+    query = client.post("/api/v1/search", json=body).json()
+    filtered = client.post("/api/v1/search", json={**body, "filters": {"genres": ["sci-fi"]}}).json()
+    empty = client.post("/api/v1/search", json={**body, "filters": {"year_from": 2190}}).json()
+    assert query["results"]
+    assert query["theme"]["theme_id"] == "horror" and query["theme"]["strategy"] == "explicit_query"
+    assert all("sci-fi" in hit["movie"]["genres"] for hit in filtered["results"])
+    assert filtered["results"] and filtered["theme"] == {
+        "theme_id": "sci-fi", "detected_genre": "sci-fi", "strategy": "explicit_filter", "is_fallback": False,
+        "genre_count": len(filtered["results"]), "total_results": len(filtered["results"]),
+    }
+    assert empty["results"] == [] and empty["theme"]["theme_id"] == "default"

@@ -11,6 +11,7 @@
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Данные локальной базы. Укажите URL-безопасные значения до первого создания тома |
 | `CATALOG_MODE` | `full` для `tmdb:*` по умолчанию. Для демофикстур укажите `demo` |
 | `SEARCH_ENGINE` | При пустом значении полный режим выбирает E5, а деморежим — поиск по словам. Поддерживаются явные `semantic`, `mock` и `package.module:factory` |
+| `SEARCH_TOP_K` | Размер семантической выборки по умолчанию, 25. Диапазон 1–50 |
 | `SEARCH_RATE_LIMIT` | Лимит поиска на клиентский адрес. По умолчанию 30 запросов в минуту |
 | `E5_INDEX_PATH`, `E5_HF_CACHE` | Пути на хосте к индексу и кешу модели. По умолчанию `./data/nlp/e5` и `./data/huggingface` |
 | `DATABASE_URL`, `FRONTEND_ORIGINS`, `IMAGE_CACHE_DIR` | Подключение, допустимые origins и кеш изображений для прямого запуска backend |

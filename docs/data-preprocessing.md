@@ -1,6 +1,6 @@
 # Предобработка каталога MovieMatch
 
-Предобработка читает `data/moviemovie-dataset.csv.csv`, профилирует исходные значения, проверяет пригодность каждой записи и создаёт единый типизированный Parquet для импорта и E5. Предобработка использует Python и работает автономно от приложения и базы данных.
+Предобработка читает `data/moviemovie-dataset.csv`, профилирует исходные значения, проверяет пригодность каждой записи и создаёт единый типизированный Parquet для импорта и E5. Предобработка использует Python и работает автономно от приложения и базы данных.
 
 ## Запуск в PowerShell
 
@@ -12,7 +12,7 @@ py -3.13 -m venv .venv
 Push-Location .\backend
 try {
     ..\.venv\Scripts\python.exe -m scripts.preprocess_movies `
-        --input ..\data\moviemovie-dataset.csv.csv `
+        --input ..\data\moviemovie-dataset.csv `
         --output-dir ..\data\processed `
         --as-of-date 2026-11-28
 } finally {
@@ -87,6 +87,20 @@ E5 читает поля Parquet и сам применяет токенизац
 | `genres` | `genres.slug`, отображаемое имя берётся из справочника приложения |
 | `backdrop_url`, `imdb_id`, `content_type` | Дополнительные метаданные `movies` |
 | `Movie.genres` | Одна строка `movie_genres(movie_id, genre_slug)` на каждый slug |
+
+Подробная карточка читает следующие поля Parquet. Если необязательное значение отсутствует, оно может быть пропущено в API.
+
+| Parquet | JSONB `movies.details` | API подробной карточки |
+|---|---|---|
+| `cast`, `directors`, `writers` | Одноимённые списки строк | `details.cast`, `details.directors`, `details.writers` |
+| `genre_names_original` | Нормализованные slug в `genre_order` | `genres` в исходном порядке и `theme` |
+| `release_date`, `runtime`, `tagline`, `tmdb_vote_count` | Одноимённые ключи, `vote_count` для голосов | `details.release_date`, `details.runtime`, `details.tagline`, `details.vote_count` |
+| `imdb_rating`, `imdb_vote_count`, `spoken_languages`, `keywords` | Одноимённые ключи | Одноимённые поля в `details` |
+| `production_companies`, `production_countries`, `status`, `budget`, `revenue`, `homepage` | Одноимённые ключи | Одноимённые поля в `details` |
+
+В исходном CSV поле `cast` содержит список имён через запятую. Из 434 803 записей 366 256 содержат непустой Cast. Все 73 511 фильмов текущего Parquet имеют нормализованный список имён в исходном порядке. Роли и фотографии актёров, сезоны и эпизоды отсутствуют. Нулевые суммы бюджета и сборов обозначают отсутствие значения. Валюта в файле не указана, поэтому интерфейс показывает суммы без валютного знака.
+
+Команда `python -m app.db.seed --catalog full --details-only` использует текущий Parquet и обновляет только `movies.details` у существующих TMDB-записей. Она сохраняет исходный идентификатор, связи и поля снимка E5. Повторный запуск с тем же файлом пропускает уже совпадающие JSONB. Полный импорт остаётся входной командой для пустой базы.
 
 Внешний ID имеет вид `tmdb:<число>`. Для новых фильмов UUID вычисляется через UUID5 с пространством имён `97a8de8c-92cc-55ce-a4a6-ceb6d61ec02f` и именем `external_id`. Совпавший `external_id` получает UUID из существующего локального каталога. Параметр `--existing-catalog` принимает офлайн-снимок от backend в формате `scripts.export_catalog` с полями `revision` и `movies`, либо стандартный массив `Movie`. Импортер использует фактический UUID строки PostgreSQL в `movie_genres` и сохраняет его при повторной загрузке. Прежние `tmdb:movie:<id>` сопоставляются с каноническими ID. Демозаписи `demo:*` хранятся отдельно.
 

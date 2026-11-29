@@ -6,15 +6,18 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, undefer
 from sqlalchemy.sql.elements import TextClause
 
+from app.catalog.genres import GENRE_NAMES
 from app.catalog.media import cached_url
+from app.catalog.titles import title_key
 from app.config import CATALOG_PREFIXES, CatalogMode
-from app.contracts import CatalogMovie, Genre, HistoryEntry, Movie, SearchRequest
+from app.contracts import CatalogMovie, Genre, HistoryEntry, Movie, MovieDetails, SearchRequest
 from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieGenre, MovieRow
+from app.themes.resolver import resolve_movie_theme
 
 SESSION_LIFETIME = timedelta(days=30)
 CATALOG_WRITE_LOCK = 1777431616
@@ -61,6 +64,36 @@ class CatalogRepository:
         )
         return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
 
+    def exact_title_ids(self, query: str, mode: CatalogMode) -> list[UUID]:
+        key = title_key(query)
+        if key is None:
+            return []
+        primary = MovieRow.title_key == key
+        statement = (
+            select(MovieRow.id)
+            .where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode]),
+                   or_(primary, MovieRow.original_title_key == key))
+            .order_by(primary.desc().nulls_last(), MovieRow.details["vote_count"].as_integer().desc().nulls_last(),
+                      MovieRow.rating.desc().nulls_last(), MovieRow.release_year.desc().nulls_last(), MovieRow.id)
+        )
+        return list(self.db.scalars(statement))
+
+    def details(self, identifier: UUID) -> MovieDetails | None:
+        statement = (select(MovieRow).where(MovieRow.id == identifier)
+                     .options(joinedload(MovieRow.genres), undefer(MovieRow.details)))
+        row = self.db.scalars(statement).unique().one_or_none()
+        if row is None:
+            return None
+        data = movie_contract(row, self.cache_dir).model_dump()
+        metadata = dict(row.details or {})
+        source_order = metadata.pop("genre_order", ())
+        # Relationships remain authoritative if an older metadata record references a removed genre.
+        genres = data["genres"]
+        ordered = [genre for genre in source_order if genre in genres]
+        data["genres"] = list(dict.fromkeys([*ordered, *genres]))
+        data["theme"] = resolve_movie_theme(data["genres"])
+        return MovieDetails(**data, details=metadata) if metadata else MovieDetails(**data)
+
     def index_movies(self, mode: CatalogMode) -> Iterable[Movie]:
         slugs = (
             select(MovieGenre.movie_id, func.array_agg(
@@ -80,10 +113,9 @@ class CatalogRepository:
     def genres(self, mode: CatalogMode) -> list[Genre]:
         used = (select(MovieGenre.genre_slug).join(MovieRow)
                 .where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode])))
-        return [
-            Genre(slug=row.slug, name=row.name)
-            for row in self.db.scalars(select(GenreRow).where(GenreRow.slug.in_(used)).order_by(GenreRow.name, GenreRow.slug))
-        ]
+        genres = (Genre(slug=row.slug, name=GENRE_NAMES.get(row.slug, row.name))
+                  for row in self.db.scalars(select(GenreRow).where(GenreRow.slug.in_(used))))
+        return sorted(genres, key=lambda genre: (genre.name.casefold(), genre.slug))
 
 
 class VisitorRepository:

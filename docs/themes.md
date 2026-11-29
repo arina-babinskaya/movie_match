@@ -1,55 +1,64 @@
 # Жанровые темы MovieMatch
 
-Backend получает ранжированные UUID от `SearchEngine` и загружает их метаданные и жанры одним запросом. `resolve_theme` в `backend/app/themes/resolver.py` нормализует жанры и в первую очередь ищет общий для всей выдачи жанр в порядке таблицы. Для E5 при отсутствии общего жанра выбирается самый частый известный жанр, если он входит в строгое большинство результатов. При равной частоте действует тот же порядок приоритетов. Тема определяется по жанрам уже отфильтрованных и ранжированных фильмов.
+Сервис получает жанры итоговой выдачи из PostgreSQL после фильтрации и объединения с точными совпадениями. `resolve_theme` в `backend/app/themes/resolver.py` выбирает тему после завершения поиска по следующему порядку.
+
+1. **Жанровые фильтры.** Сравниваются только выбранные поддерживаемые жанры. При отсутствии упоминаний этих жанров в непустой выдаче используется первый поддерживаемый фильтр в порядке выбора.
+2. **Явный жанр запроса.** Устойчивый английский термин имеет приоритет над частотами результатов. Точный запрос-название переходит к анализу выдачи, если жанровых фильтров нет.
+3. **Доминирующий жанр.** Каждый фильм даёт по одному голосу каждому своему жанру. Достаточно максимальной частоты среди поддерживаемых жанров, даже если она меньше половины выдачи. Фильмы без жанров учитываются в общем количестве.
+4. **Default.** Применяется для пустой выдачи и когда отсутствуют все предыдущие сигналы. При ошибке поиска интерфейс также возвращается к Default.
+
+При одинаковом числе фильмов используется сумма `1 / log2(rank + 1)` по их позициям. Оставшееся равенство разрешается порядком в таблице ниже. Неизвестные жанры пропускаются. Числа в последней колонке описывают каталог и не участвуют в выборе темы.
 
 | Приоритет | Жанр | Тема | Записей в обработанном каталоге |
 |---:|---|---|---:|
-| 1 | Horror | `horror` | 29 736 |
-| 2 | Animation | `animation` | 25 012 |
-| 3 | Science Fiction | `sci-fi` | 13 377 |
-| 4 | Fantasy | `fantasy` | 13 361 |
+| 1 | Horror | `horror` | 9 513 |
+| 2 | Animation | `animation` | 5 163 |
+| 3 | Science Fiction | `sci-fi` | 5 097 |
+| 4 | Fantasy | `fantasy` | 4 505 |
 | 5 | Sport | `sport` | 0 |
-| 6 | Western | `western` | 6 235 |
-| 7 | War | `war` | 7 299 |
-| 8 | Documentary | `documentary` | 59 147 |
-| 9 | History | `historical` | 10 182 |
-| 10 | Music | `music` | 16 378 |
-| 11 | Romance | `romance` | 35 870 |
-| 12 | Comedy | `comedy` | 89 756 |
-| 13 | Crime | `noir` | 24 295 |
-| 14 | Mystery | `noir` | 12 418 |
-| 15 | Thriller | `noir` | 32 707 |
-| 16 | Action | `action` | 29 885 |
-| 17 | Adventure | `adventure` | 16 509 |
-| 18 | Family | `animation` | 17 595 |
-| 19 | Drama | `drama` | 139 089 |
-| 20 | TV Movie | `drama` | 17 949 |
+| 6 | Western | `western` | 1 379 |
+| 7 | War | `war` | 2 112 |
+| 8 | Documentary | `documentary` | 4 819 |
+| 9 | History | `historical` | 2 647 |
+| 10 | Music | `music` | 2 865 |
+| 11 | Romance | `romance` | 11 402 |
+| 12 | Comedy | `comedy` | 23 929 |
+| 13 | Crime | `noir` | 7 713 |
+| 14 | Mystery | `noir` | 4 639 |
+| 15 | Thriller | `noir` | 12 962 |
+| 16 | Action | `action` | 10 695 |
+| 17 | Adventure | `adventure` | 5 967 |
+| 18 | Family | `family` | 5 561 |
+| 19 | Drama | `drama` | 32 248 |
+| 20 | TV Movie | `drama` | 4 362 |
 
-Если подходящий жанр отсутствует, возвращается `default`. Фильмы с пустыми жанрами учитываются в числе результатов для определения большинства. Поиск по словам использует исходное правило общего жанра. Сумма по жанрам превышает число записей, поскольку один фильм может входить в несколько категорий.
+## Английские запросы
 
-Вход `[["Horror", "Thriller"], ["horror", "thriller"]]`:
+Словарь расширяется в `backend/app/themes/query_genre_terms.py`. Matcher нормализует Unicode, регистр и дефисы и ищет только целые слова и устойчивые фразы. Например, `science-fiction`, `sci fi` и `science fiction` ведут к `sci-fi`, а `sports drama` — к `sport`. Для неоднозначных слов, таких как `family` и `western`, требуется контекст предпочтения или типа произведения. Сюжетные слова вроде `ghosts` и имена персонажей не используются как жанры.
 
-```json
-{"theme_id":"horror","detected_genre":"horror","strategy":"common_genre","is_fallback":false}
-```
+`No horror movies` и `Anything except animation` не дают положительного жанрового сигнала. `Something romantic, but not horror` даёт Romance, `A thriller without supernatural horror` — Thriller. Если положительных жанров несколько и они конфликтуют, выбор основан на выдаче. Отрицания влияют на извлечение явного жанра из текста. Частоты по-прежнему считаются по фактической выдаче.
 
-Вход `[["horror"], []]`:
+## Ответ API
 
-```json
-{"theme_id":"default","detected_genre":null,"strategy":"common_genre","is_fallback":true}
-```
+`strategy` принимает значения `explicit_filter`, `explicit_query`, `dominant_genre` или `fallback`. `genre_count` — количество фильмов с выбранным жанром, `total_results` — полное число результатов. При явном фильтре или совпадении в запросе частота выбранного жанра может быть нулевой. Frontend использует готовые `theme_id` и `detected_genre`.
 
-Вход E5 `[["horror"], ["horror", "thriller"], ["drama"]]`:
+Для запроса `A movie about ghosts` и выдачи `[["horror"], ["fantasy"], ["horror", "thriller"]]`:
 
 ```json
-{"theme_id":"horror","detected_genre":"horror","strategy":"majority_genre","is_fallback":false}
+{"theme_id":"horror","detected_genre":"horror","strategy":"dominant_genre","is_fallback":false,"genre_count":2,"total_results":3}
 ```
 
-Эти поля находятся в необязательном объекте `theme` ответа `POST /api/v1/search`. Клиент использует только готовый ID темы и подпись жанра, поэтому новая стратегия может сохранить тот же контракт.
+При запросе `A fantasy movie about ghosts` эта же выдача получает Fantasy с `strategy="explicit_query"`. Если выбрать фильтр Thriller и поиск вернёт подходящие фильмы, стратегия будет `explicit_filter`, а тема — Noir.
+
+## Тема страницы фильма
+
+`GET /api/v1/movies/{id}` подставляет исходный порядок жанров из `genre_names_original`, сохранённый при импорте в `details.genre_order`. Если порядок недоступен, используются жанры в порядке существующего каталога. `resolve_movie_theme` нормализует и проверяет первый жанр через ту же таблицу, что используется при поиске. Для отсутствующего или неизвестного первого жанра возвращается Default. Жанры поисковой выдачи сюда не передаются.
+
+В актуальном каталоге первым жанром Sasori является Action, The Conjuring — Horror, Toy Story — Animation, 2001: A Space Odyssey — Science Fiction. Возврат к Search восстанавливает независимую тему выдачи. Favorites и History используют Emerald Aurora. При открытии фильма из Favorites применяется тема фильма.
 
 ## Как добавить тему
 
-1. Добавьте значение в `GenreTheme` и укажите жанр с нужным приоритетом в `GENRE_PRIORITY`. При необходимости добавьте алиас нормализации в `app/catalog/genres.py`.
-2. Из `backend` запустите `python -m scripts.generate_types`. Добавьте подпись и иконку в реестр `frontend/src/themes/SearchTheme.tsx`.
-3. Задайте CSS-токены и оформление для `[data-search-theme="..."]` в `frontend/src/themes/search-themes.css`. Проверьте текст на поверхности, цвет основного действия, контур фокуса и мобильную вёрстку.
+1. Добавьте значение в `GenreTheme` и укажите жанр с нужным приоритетом в `GENRE_PRIORITY`. При необходимости добавьте алиас нормализации в `app/catalog/genres.py` и термины запроса в `query_genre_terms.py`.
+2. Из `backend` запустите `python -m scripts.generate_types`. Добавьте подпись в `frontend/src/locale.ts` и иконку в `frontend/src/themes/SearchTheme.tsx`.
+3. Задайте CSS-токены и оформление для `[data-theme="..."]` в `frontend/src/themes/search-themes.css`. Проверьте текст на поверхности, цвет основного действия, контур фокуса и мобильную вёрстку.
 4. Добавьте пример в `backend/tests/test_themes.py`. Существующие страницы, поисковая форма и декоратор переиспользуются.

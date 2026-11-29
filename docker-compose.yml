@@ -24,6 +24,7 @@ services:
       DATABASE_URL: &database_url postgresql+psycopg://${POSTGRES_USER:-moviematch}:${POSTGRES_PASSWORD:-moviematch}@db:5432/${POSTGRES_DB:-moviematch}
       SEARCH_ENGINE: ${SEARCH_ENGINE:-}
       CATALOG_MODE: ${CATALOG_MODE:-full}
+      SEARCH_TOP_K: ${SEARCH_TOP_K:-25}
       SEARCH_RATE_LIMIT: ${SEARCH_RATE_LIMIT:-30}
       IMAGE_CACHE_DIR: /app/data/images
       SEMANTIC_DEVICE: cpu

@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from app.config import DEFAULT_SEARCH_TOP_K, MAX_SEARCH_TOP_K
 from app.themes.contracts import ThemeDecision
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=50)]
@@ -47,6 +48,31 @@ class CatalogMovie(Movie):
     cached_backdrop_url: str | None = None
 
 
+class MovieMetadata(Contract):
+    release_date: date | None = None
+    runtime: int | None = Field(default=None, gt=0)
+    vote_count: int | None = Field(default=None, ge=0)
+    tagline: str | None = None
+    cast: list[str] = Field(default_factory=list)
+    directors: list[str] = Field(default_factory=list)
+    writers: list[str] = Field(default_factory=list)
+    production_countries: list[str] = Field(default_factory=list)
+    production_companies: list[str] = Field(default_factory=list)
+    spoken_languages: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    imdb_rating: float | None = Field(default=None, ge=0, le=10)
+    imdb_vote_count: int | None = Field(default=None, ge=0)
+    status: str | None = None
+    budget: int | None = Field(default=None, gt=0)
+    revenue: int | None = Field(default=None, gt=0)
+    homepage: Annotated[str, StringConstraints(pattern=r"^https?://[^\s]+$")] | None = None
+
+
+class MovieDetails(CatalogMovie):
+    details: MovieMetadata | None = None
+    theme: ThemeDecision | None = None
+
+
 class Genre(Contract):
     slug: Slug
     name: str
@@ -68,7 +94,7 @@ class SearchFilters(Contract):
 
 class SearchRequest(Contract):
     query: Query
-    top_k: int = Field(default=10, ge=1, le=50)
+    top_k: int = Field(default=DEFAULT_SEARCH_TOP_K, ge=1, le=MAX_SEARCH_TOP_K)
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
@@ -80,6 +106,7 @@ class SearchResult(Contract):
 
 class MovieMatch(SearchResult):
     movie: CatalogMovie
+    match_type: Literal["exact_title", "semantic"] = "semantic"
 
 
 class SearchResponse(Contract):

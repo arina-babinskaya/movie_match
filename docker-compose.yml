@@ -14,32 +14,72 @@ services:
       retries: 15
 
   api:
+    image: moviematch-semantic:local
     build:
       context: .
       dockerfile: backend/Dockerfile
-      target: production
+      target: semantic
     environment:
       ENVIRONMENT: production
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-moviematch}:${POSTGRES_PASSWORD:-moviematch}@db:5432/${POSTGRES_DB:-moviematch}
-      SEARCH_ENGINE: ${SEARCH_ENGINE:-mock}
+      DATABASE_URL: &database_url postgresql+psycopg://${POSTGRES_USER:-moviematch}:${POSTGRES_PASSWORD:-moviematch}@db:5432/${POSTGRES_DB:-moviematch}
+      SEARCH_ENGINE: ${SEARCH_ENGINE:-}
+      CATALOG_MODE: ${CATALOG_MODE:-full}
       SEARCH_RATE_LIMIT: ${SEARCH_RATE_LIMIT:-30}
-      IMAGE_CACHE_DIR: /app/catalogue/images
+      IMAGE_CACHE_DIR: /app/data/images
+      SEMANTIC_DEVICE: cpu
+      SEMANTIC_INDEX_DIR: /app/data/nlp/e5
+      HF_HOME: /app/cache/huggingface
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "2"
     volumes:
-      - ./data:/app/catalogue:ro
+      - ./data/processed:/app/data/processed:ro
+      - ./data/images:/app/data/images:ro
+      - ${E5_INDEX_PATH:-./data/nlp/e5}:/app/data/nlp/e5:ro
+      - ${E5_HF_CACHE:-./data/huggingface}:/app/cache/huggingface:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
-    command: >
-      sh -c "alembic upgrade head && python -m app.db.seed &&
-             exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       start_period: 120s
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 3s
       timeout: 3s
       retries: 15
+
+  frontend:
+    profiles: [dev]
+    build: ./frontend
+    environment:
+      DEV_API_TARGET: http://api:8000
+      VITE_USE_POLLING: "true"
+    volumes:
+      - ./frontend:/app/frontend
+      - /app/frontend/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  backend-tests:
+    profiles: [test]
+    image: moviematch-backend-test:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    environment:
+      DATABASE_URL: *database_url
+    volumes:
+      - ./frontend:/app/frontend:ro
 
 volumes:
   postgres_data:

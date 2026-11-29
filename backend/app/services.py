@@ -1,25 +1,16 @@
-from hashlib import sha256
-
-from pydantic import TypeAdapter
-
-from app.contracts import Movie, MovieMatch, SearchRequest, SearchResponse
+from app.config import CatalogMode
+from app.contracts import MovieMatch, SearchRequest, SearchResponse
 from app.db.repositories import CatalogRepository
-from app.search.engine import CatalogSnapshot, SearchEngine, SearchUnavailable, matches_filters
+from app.search.engine import CatalogSnapshot, SearchEngine, SearchUnavailable, matches_filters, snapshot_from_movies
 from app.themes.resolver import resolve_theme
 
-movie_adapter = TypeAdapter(Movie)
-
-
-def catalog_snapshot(catalog: CatalogRepository) -> CatalogSnapshot:
-    digest = sha256(b"[")
-    movies = []
-    for movie in catalog.index_movies():
-        if movies:
-            digest.update(b",")
-        digest.update(movie_adapter.dump_json(movie))
-        movies.append(movie)
-    digest.update(b"]")
-    return CatalogSnapshot(revision=digest.hexdigest(), movies=tuple(movies))
+def catalog_snapshot(catalog: CatalogRepository, mode: CatalogMode) -> CatalogSnapshot:
+    snapshot = snapshot_from_movies(catalog.index_movies(mode))
+    if not snapshot.movies:
+        raise RuntimeError(f"The {mode} catalog is empty. Apply migrations and run "
+                           f"docker compose run --rm api python -m app.db.seed --catalog {mode}. "
+                           "For full mode, first prepare data/processed as described in README.md.")
+    return snapshot
 
 
 class SearchService:
@@ -46,5 +37,5 @@ class SearchService:
             matches.append(MovieMatch(**hit.model_dump(), movie=movie))
         return SearchResponse(
             query=request.query, algorithm=self.algorithm, results=matches,
-            theme=resolve_theme(match.movie.genres for match in matches),
+            theme=resolve_theme((match.movie.genres for match in matches), allow_majority=self.algorithm == "semantic"),
         )

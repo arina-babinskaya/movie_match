@@ -1,9 +1,17 @@
 /data
 .git
+.idea
 .venv
+models
+embeddings
+indexes
+artifacts
 **/node_modules
 **/dist
 **/__pycache__
 **/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
 **/.env
+**/.env.*
 docs

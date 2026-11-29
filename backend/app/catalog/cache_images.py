@@ -5,8 +5,9 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from app.catalog.identity import canonical_external_id
 from app.catalog.media import cache_key, cached_url
-from app.catalog.prepare import PreparedMovie
+from app.catalog.parquet import CATALOG_FILE, PROCESSED, parquet_rows
 
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -59,37 +60,38 @@ def download(opener, url: str, directory: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("catalogue", type=Path)
+    parser.add_argument("catalogue", type=Path, nargs="?", default=PROCESSED / CATALOG_FILE)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=30, help="Maximum missing files to attempt this run")
     parser.add_argument("--external-id", action="append", help="Optional catalogue IDs to cache")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
-    selected = set(args.external_id or [])
+    try:
+        selected = {canonical_external_id(identifier) for identifier in args.external_id or []}
+    except ValueError as error:
+        parser.error(str(error))
     args.directory.mkdir(parents=True, exist_ok=True)
     attempted: set[str] = set()
     saved = 0
     opener = build_opener(TMDBRedirects())
-    with args.catalogue.open(encoding="utf-8") as stream:
-        for line in stream:
+    for movie in parquet_rows(args.catalogue, ("external_id", "poster_url", "backdrop_url")):
+        if len(attempted) >= args.limit:
+            break
+        if selected and movie["external_id"] not in selected:
+            continue
+        for url in (movie["poster_url"], movie["backdrop_url"]):
             if len(attempted) >= args.limit:
                 break
-            movie = PreparedMovie.model_validate_json(line)
-            if selected and movie.external_id not in selected:
+            if not url or url in attempted or not allowed(url) or cached_url(url, args.directory):
                 continue
-            for url in (movie.poster_url, movie.backdrop_url):
-                if len(attempted) >= args.limit:
-                    break
-                if not url or url in attempted or not allowed(url) or cached_url(url, args.directory):
-                    continue
-                attempted.add(url)
-                try:
-                    download(opener, url, args.directory)
-                except (OSError, ValueError) as error:
-                    print(f"Skipped {url}: {error}")
-                else:
-                    saved += 1
+            attempted.add(url)
+            try:
+                download(opener, url, args.directory)
+            except (OSError, ValueError) as error:
+                print(f"Skipped {url}: {error}")
+            else:
+                saved += 1
     print(f"Cached {saved}/{len(attempted)} attempted images")
 
 

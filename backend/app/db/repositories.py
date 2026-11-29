@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -6,15 +6,29 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.sql.elements import TextClause
 
 from app.catalog.media import cached_url
+from app.config import CATALOG_PREFIXES, CatalogMode
 from app.contracts import CatalogMovie, Genre, HistoryEntry, Movie, SearchRequest
 from app.db.models import AnonymousSession, Favorite, GenreRow, History, MovieGenre, MovieRow
 
 SESSION_LIFETIME = timedelta(days=30)
+CATALOG_WRITE_LOCK = 1777431616
+
+
+def adopt_legacy_ids(db: Session, incoming_ids: Sequence[str] | TextClause) -> None:
+    """Update a matching legacy external ID in place if its canonical ID is free."""
+    movies = MovieRow.__table__
+    existing = movies.alias("canonical")
+    normalized = func.replace(movies.c.external_id, "tmdb:movie:", "tmdb:")
+    occupied = select(existing.c.id).where(existing.c.external_id == normalized).correlate(movies).exists()
+    db.execute(update(movies).where(
+        movies.c.external_id.startswith("tmdb:movie:"), normalized.in_(incoming_ids), ~occupied,
+    ).values(external_id=normalized))
 
 
 def movie_fields(row: MovieRow, genres: list[str]) -> dict[str, Any]:
@@ -47,7 +61,7 @@ class CatalogRepository:
         )
         return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
 
-    def index_movies(self) -> Iterable[Movie]:
+    def index_movies(self, mode: CatalogMode) -> Iterable[Movie]:
         slugs = (
             select(MovieGenre.movie_id, func.array_agg(
                 aggregate_order_by(MovieGenre.genre_slug, MovieGenre.genre_slug)
@@ -57,15 +71,18 @@ class CatalogRepository:
         )
         statement = (
             select(MovieRow, slugs.c.genres).outerjoin(slugs, slugs.c.movie_id == MovieRow.id)
+            .where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode]))
             .order_by(MovieRow.id).execution_options(yield_per=2000)
         )
         for row, genres in self.db.execute(statement):
             yield Movie(**movie_fields(row, genres or []))
 
-    def genres(self) -> list[Genre]:
+    def genres(self, mode: CatalogMode) -> list[Genre]:
+        used = (select(MovieGenre.genre_slug).join(MovieRow)
+                .where(MovieRow.external_id.startswith(CATALOG_PREFIXES[mode])))
         return [
             Genre(slug=row.slug, name=row.name)
-            for row in self.db.scalars(select(GenreRow).order_by(GenreRow.name, GenreRow.slug))
+            for row in self.db.scalars(select(GenreRow).where(GenreRow.slug.in_(used)).order_by(GenreRow.name, GenreRow.slug))
         ]
 
 

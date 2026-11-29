@@ -21,3 +21,18 @@ def test_common_genre(genres, theme, genre):
     assert choice.detected_genre == genre
     assert choice.is_fallback == (genre is None)
     assert choice.strategy == "common_genre"
+
+
+@pytest.mark.parametrize(("genres", "theme", "genre", "strategy"), [
+    ([["Horror"], ["horror"], ["Drama"]], "horror", "horror", "majority_genre"),
+    ([["horror", "drama"], ["horror", "drama"], ["drama"]], "drama", "drama", "common_genre"),
+    ([["horror", "thriller"], ["horror", "thriller"], ["Drama"]], "horror", "horror", "majority_genre"),
+    ([["horror", "thriller"], ["horror", "thriller"], ["thriller"], []], "noir", "thriller", "majority_genre"),
+    ([["Horror", "horror"], []], "default", None, "common_genre"),
+    ([["Drama"], ["Comedy"], ["Horror"]], "default", None, "common_genre"),
+    ([], "default", None, "common_genre"),
+])
+def test_semantic_majority_genre(genres, theme, genre, strategy):
+    choice = resolve_theme(genres, allow_majority=True)
+    assert (choice.theme_id, choice.detected_genre, choice.strategy) == (theme, genre, strategy)
+    assert choice.is_fallback == (genre is None)

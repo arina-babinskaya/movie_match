@@ -11,10 +11,11 @@ from app.services import catalog_snapshot
 
 
 def main() -> None:
-    engine = create_engine(Settings().sqlalchemy_url())
+    settings = Settings()
+    engine = create_engine(settings.sqlalchemy_url())
     try:
         with Session(engine) as db:
-            snapshot = catalog_snapshot(CatalogRepository(db))
+            snapshot = catalog_snapshot(CatalogRepository(db), settings.catalog_mode)
         output = sys.stdout
         output.write(f'{{"revision":{json.dumps(snapshot.revision)},"movies":[')
         for position, movie in enumerate(snapshot.movies):

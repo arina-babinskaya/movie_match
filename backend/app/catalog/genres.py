@@ -4,7 +4,7 @@ import unicodedata
 GENRE_NAMES = {
     "action": "Боевик", "adventure": "Приключения", "animation": "Анимация",
     "comedy": "Комедия", "crime": "Криминал", "documentary": "Документальный",
-    "drama": "Драма", "family": "Семейный", "fantasy": "Фэнтези", "history": "Исторический",
+    "drama": "Драма", "family": "Семейный", "fantasy": "Фэнтези", "history": "История",
     "horror": "Ужасы", "music": "Музыка", "mystery": "Детектив", "romance": "Мелодрама",
     "sci-fi": "Фантастика", "sport": "Спорт", "thriller": "Триллер", "tv-movie": "Телефильм",
     "war": "Военный", "western": "Вестерн",

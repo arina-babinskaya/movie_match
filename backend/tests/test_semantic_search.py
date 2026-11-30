@@ -44,6 +44,17 @@ def test_cosine_top_k_ties_and_top_k_prefix(search):
     assert search.search("space", top_k=2) == hits[:2]
 
 
+def test_e5_owns_its_default_limit(search):
+    movies = [film(number, ["drama"], year=2010 if number <= 7 else 2020) for number in range(1, 71)]
+    matrix = np.repeat(search.matrix[:1], len(movies), axis=0)
+    engine = SemanticSearchEngine(snapshot_from_movies(movies), [movie.id for movie in movies], matrix, search.encoder)
+    hits = engine.search("drama")
+    assert len(hits) == 25
+    assert engine.search("drama", top_k=70)[:25] == hits
+    assert len(engine.search("drama", top_k=70)) == 70
+    assert engine.search("drama", filters=SearchFilters(year_to=2010)) == hits[:7]
+
+
 def test_filter_before_top_k_and_skip_inference_when_no_candidate(search):
     filters = SearchFilters(genres=["drama"], original_language="ru", year_from=2010, min_rating=8)
     assert [hit.movie_id.int for hit in search.search("space", top_k=1, filters=filters)] == [4]

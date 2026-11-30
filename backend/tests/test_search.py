@@ -23,7 +23,7 @@ def test_invalid_query(query: str) -> None:
 
 
 @pytest.mark.parametrize("arguments", [
-    {"top_k": 0}, {"top_k": 51}, {"filters": {"min_rating": 11}},
+    {"top_k": 0}, {"top_k": -1}, {"filters": {"min_rating": 11}},
     {"filters": {"year_from": 2015, "year_to": 1999}},
     {"filters": {"original_language": "RU"}}, {"filters": {"unexpected": True}},
 ])
@@ -42,6 +42,7 @@ def test_rank_ties_and_top_k() -> None:
     assert hits[0].score == hits[1].score == 1
     assert all(isinstance(hit, SearchResult) for hit in hits)
     assert search.search("космос", 1) == hits[:1]
+    assert search.search("космос", 51) == hits
 
 
 def test_filters_and_empty_results() -> None:

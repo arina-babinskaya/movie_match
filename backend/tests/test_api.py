@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -156,6 +156,26 @@ def test_external_search_factory_and_error_response(database_url):
         assert response.json()["error"]["code"] == "unavailable"
         assert "An internal detail" not in response.text
         assert client.get("/api/v1/history").json() == []
+        filtered = client.post("/api/v1/search", json={"query": "Interstellar", "filters": {"year_to": 2000}})
+        assert filtered.status_code == 503
+        exact = client.post("/api/v1/search", json={"query": "  INTERSTELLAR  "})
+        assert exact.status_code == 200
+        assert exact.json()["algorithm"] == "exact_title"
+        assert exact.json()["results"][0]["match_type"] == "exact_title"
+        assert exact.json()["theme"]["total_results"] == 1
+        assert client.get("/api/v1/history").json()[0]["result_count"] == 1
+
+
+def test_missing_e5_index_leaves_title_lookup_available(database_url, tmp_path):
+    pytest.importorskip("numpy")
+    settings = Settings(database_url=database_url, catalog_mode="demo", search_engine="semantic",
+                        semantic_index_dir=tmp_path)
+    with TestClient(create_app(settings)) as client:
+        exact = client.post("/api/v1/search", json={"query": "Interstellar"})
+        assert exact.status_code == 200
+        assert exact.json()["algorithm"] == "exact_title"
+        assert exact.json()["results"][0]["movie"]["external_id"] == "demo:interstellar"
+        assert client.post("/api/v1/search", json={"query": "Space travel"}).status_code == 503
 
 
 def film(external_id="tmdb:157336", **changes):
@@ -372,7 +392,9 @@ def test_title_lookup_job_and_expanded_movie_endpoint(database_url):
             first = data["results"][0]
             assert first["movie_id"] == str(interstellar.id) and first["match_type"] == "exact_title"
             assert sum(hit["movie_id"] == str(interstellar.id) for hit in data["results"]) == 1
-            assert app_client.get("/api/v1/history").json()[0]["request"]["top_k"] == 15
+            history = app_client.get("/api/v1/history").json()[0]
+            assert history["request"]["top_k"] is None
+            assert history["result_count"] == len(data["results"])
             absent = app_client.post("/api/v1/search", json={"query": "Interstellar", "filters": {"year_to": 2000}}).json()
             assert all(hit["movie_id"] != str(interstellar.id) for hit in absent["results"])
             old = app_client.get(f"/api/v1/movies/{interstellar.id}").json()
@@ -400,6 +422,67 @@ def test_sql_title_lookup_preserves_all_editions_and_catalog_scope(database_url)
             visitor.record(session, SearchRequest(query="Spider Man"), 53)
             assert visitor.history(session)[0].result_count == 53
             db.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_large_result_hydration_uses_one_postgres_array(database_url):
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            repository = CatalogRepository(db)
+            existing = repository.exact_title_ids("Interstellar", "demo")[0]
+            result = repository.movies([existing, *(UUID(int=index) for index in range(65_536))])
+            assert [movie.id for movie in result] == [existing]
+    finally:
+        engine.dispose()
+
+
+def test_image_cache_lookup_refreshes_after_updates(tmp_path):
+    from os import utime
+
+    from app.catalog.media import cache_key, image_cache_lookup
+
+    url = "https://image.tmdb.org/t/p/w500/example.jpg"
+    assert image_cache_lookup(tmp_path)(url) is None
+    revision = tmp_path.stat().st_mtime_ns
+    name = cache_key(url) + ".jpg"
+    (tmp_path / name).write_bytes(b"image")
+    utime(tmp_path, ns=(revision, revision + 1_000_000_000))
+    assert image_cache_lookup(tmp_path)(url) == "/media/" + name
+    (tmp_path / name).unlink()
+    utime(tmp_path, ns=(revision, revision + 2_000_000_000))
+    assert image_cache_lookup(tmp_path)(url) is None
+
+
+def test_short_titles_are_independent_of_stop_words_and_preserve_editions(database_url):
+    from app.services import SearchService
+
+    records = [
+        film("tmdb:346364", title="It", release_year=2017, rating=7.5),
+        film("tmdb:82283", title="It", release_year=1927, rating=6.5),
+        film("tmdb:31232", title="Другой фильм", original_title="It!", release_year=1967, rating=8.6),
+        film("tmdb:14160", title="Up"),
+        film("tmdb:152601", title="Her"),
+        film("tmdb:550", title="Unrelated", overview="She brings it up to her friend.", genres=[]),
+    ]
+    engine = create_engine(database_url)
+    try:
+        with Session(engine) as db:
+            import_catalog(db, records, [Genre(slug="sci-fi", name="Science Fiction")])
+            repository = CatalogRepository(db)
+            [without_genres] = repository.movies([records[-1].id])
+            assert without_genres.genres == []
+            search_engine = MockSearchEngine(catalog_snapshot(repository, "full"))
+            search = SearchService(search_engine, "mock")
+            for query, indexes in (("  Ｉｔ  ", [0, 1, 2]), ("up", [3]), ("HER", [4])):
+                assert search_engine.search(query) == []
+                results = search.search(SearchRequest(query=query), repository)
+                assert [match.movie_id for match in results.results] == [records[i].id for i in indexes]
+                assert all(match.match_type == "exact_title" for match in results.results)
+                assert results.theme.total_results == len(indexes)
+            filtered = search.search(SearchRequest(query="It", filters=SearchFilters(year_from=2000)), repository)
+            assert [match.movie_id for match in filtered.results] == [records[0].id]
     finally:
         engine.dispose()
 

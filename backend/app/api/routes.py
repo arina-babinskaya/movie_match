@@ -47,8 +47,6 @@ def ensure_session(request: Request, response: Response, db: DB, token: SessionC
 def search_movies(
     body: SearchRequest, request: Request, response: Response, db: DB, token: SessionCookie = None
 ) -> SearchResponse:
-    if "top_k" not in body.model_fields_set:
-        body = body.model_copy(update={"top_k": request.app.state.search_top_k})
     result = request.app.state.search.search(body, CatalogRepository(db, request.app.state.image_cache_dir))
     visitors = VisitorRepository(db)
     session_id = ensure_visitor(visitors, token, request, response)

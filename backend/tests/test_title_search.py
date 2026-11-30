@@ -48,17 +48,17 @@ class Engine:
                 for rank, film in enumerate(self.hits[:top_k], start=1)]
 
 
-@pytest.mark.parametrize("size", [0, 1, 3, 4, 7, 10, 15, 25, 30])
+@pytest.mark.parametrize("size", [0, 1, 3, 4, 7, 10, 15, 25, 30, 70])
 def test_description_preserves_semantic_size_order_and_scores(size):
     movies = [movie(i + 1, f"Movie {i + 1}") for i in range(size)]
     engine = Engine(movies)
-    limit = max(25, size)
     response = SearchService(engine, "semantic").search(
-        SearchRequest(query="movies like Movie 1", top_k=limit), FilmRepository(movies),
+        SearchRequest(query="movies like Movie 1"), FilmRepository(movies),
     )
-    assert engine.last[1] == limit and len(response.results) == size
+    assert engine.last[1] is None and len(response.results) == size
     assert [hit.movie_id for hit in response.results] == [film.id for film in movies]
     assert [hit.score for hit in response.results] == [1 - rank / 100 for rank in range(1, size + 1)]
+    assert response.theme.total_results == size
     assert all(hit.match_type == "semantic" for hit in response.results)
 
 
@@ -95,7 +95,7 @@ def test_multiple_exact_matches_deduplicate_and_obey_filters():
 
     full = service.search(SearchRequest(query="Interstellar"), repository)
     assert [hit.movie_id for hit in full.results] == [newer.id, older.id, related.id]
-    assert full.results[0].score == .98
+    assert full.results[0].score == .98 and full.results[0].match_type == "exact_title"
     assert [hit.rank for hit in full.results] == [1, 2, 3]
 
     filtered = service.search(SearchRequest(query=" Interstellar ", filters=SearchFilters(year_from=2000)), repository)

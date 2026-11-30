@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -6,13 +6,13 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy import any_, bindparam, delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by, insert
 from sqlalchemy.orm import Session, joinedload, undefer
 from sqlalchemy.sql.elements import TextClause
 
 from app.catalog.genres import GENRE_NAMES
-from app.catalog.media import cached_url
+from app.catalog.media import image_cache_lookup
 from app.catalog.titles import title_key
 from app.config import CATALOG_PREFIXES, CatalogMode
 from app.contracts import CatalogMovie, Genre, HistoryEntry, Movie, MovieDetails, SearchRequest
@@ -43,12 +43,12 @@ def movie_fields(row: MovieRow, genres: list[str]) -> dict[str, Any]:
     }
 
 
-def movie_contract(row: MovieRow, cache_dir: Path | None) -> CatalogMovie:
+def movie_contract(row: MovieRow, genres: list[str], image_url: Callable[[str | None], str | None]) -> CatalogMovie:
     return CatalogMovie(
-        **movie_fields(row, [genre.slug for genre in row.genres]),
+        **movie_fields(row, genres),
         backdrop_url=row.backdrop_url, content_type=row.content_type,
-        cached_poster_url=cached_url(row.poster_url, cache_dir),
-        cached_backdrop_url=cached_url(row.backdrop_url, cache_dir),
+        cached_poster_url=image_url(row.poster_url),
+        cached_backdrop_url=image_url(row.backdrop_url),
     )
 
 
@@ -58,11 +58,16 @@ class CatalogRepository:
         self.cache_dir = cache_dir
 
     def movies(self, ids: Iterable[UUID]) -> list[CatalogMovie]:
+        slugs = func.array_agg(aggregate_order_by(MovieGenre.genre_slug, MovieGenre.genre_slug))
         statement = (
-            select(MovieRow).where(MovieRow.id.in_(ids))
-            .options(joinedload(MovieRow.genres)).order_by(MovieRow.id)
+            select(MovieRow, slugs.filter(MovieGenre.genre_slug.is_not(None)))
+            .outerjoin(MovieGenre, MovieGenre.movie_id == MovieRow.id)
+            .where(MovieRow.id == any_(bindparam("movie_ids", type_=ARRAY(MovieRow.id.type))))
+            .group_by(MovieRow.id).order_by(MovieRow.id)
         )
-        return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
+        rows = self.db.execute(statement, {"movie_ids": list(ids)})
+        image_url = image_cache_lookup(self.cache_dir)
+        return [movie_contract(row, genres or [], image_url) for row, genres in rows]
 
     def exact_title_ids(self, query: str, mode: CatalogMode) -> list[UUID]:
         key = title_key(query)
@@ -84,7 +89,7 @@ class CatalogRepository:
         row = self.db.scalars(statement).unique().one_or_none()
         if row is None:
             return None
-        data = movie_contract(row, self.cache_dir).model_dump()
+        data = movie_contract(row, [genre.slug for genre in row.genres], image_cache_lookup(self.cache_dir)).model_dump()
         metadata = dict(row.details or {})
         source_order = metadata.pop("genre_order", ())
         # Relationships remain authoritative if an older metadata record references a removed genre.
@@ -145,7 +150,9 @@ class VisitorRepository:
             .where(Favorite.session_id == session_id).options(joinedload(MovieRow.genres))
             .order_by(Favorite.created_at.desc(), Favorite.movie_id)
         )
-        return [movie_contract(row, self.cache_dir) for row in self.db.scalars(statement).unique()]
+        image_url = image_cache_lookup(self.cache_dir)
+        return [movie_contract(row, [genre.slug for genre in row.genres], image_url)
+                for row in self.db.scalars(statement).unique()]
 
     def add_favorite(self, session_id: str, movie_id: UUID) -> None:
         self.db.execute(

@@ -9,6 +9,8 @@ import { MovieDetails } from './MovieDetails'
 import { genreName, locale, messages } from './locale'
 import { supportedTheme, ThemeDecoration, ThemeLabel } from './themes/SearchTheme'
 
+const RESULTS_PER_PAGE = 60
+
 type Resource<T> = { data: T; error?: never } | { data?: never; error: string } | null
 type SearchState = {
   request: SearchRequest
@@ -51,11 +53,13 @@ export function App() {
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<SearchFilters>({})
   const [search, setSearch] = useState<SearchState | null>(null)
+  const [resultPage, setResultPage] = useState(0)
   const [pending, setPending] = useState('')
   const [mutationError, setMutationError] = useState('')
   const [feedback, setFeedback] = useState('')
   const searchController = useRef<AbortController | null>(null)
   const main = useRef<HTMLElement>(null)
+  const resultsHeading = useRef<HTMLHeadingElement>(null)
   const previousRoute = useRef(route)
 
   const [movieId, origin] = (route.startsWith('movie/') ? route.slice(6) : '').split('?from=')
@@ -91,6 +95,7 @@ export function App() {
     searchController.current?.abort()
     const controller = new AbortController()
     searchController.current = controller
+    setResultPage(0)
     setSearch(previous => ({ request, resource: null, theme: previous?.theme ?? null }))
     try {
       const data = await api.search(request, controller.signal)
@@ -104,11 +109,11 @@ export function App() {
     if (query.trim()) void runSearch({ query: query.trim(), filters })
   }
 
-  function repeat(entry: HistoryEntry) {
-    setQuery(entry.request.query)
-    setFilters(entry.request.filters ?? {})
+  function repeat({ request: { query, filters } }: HistoryEntry) {
+    setQuery(query)
+    setFilters(filters ?? {})
     window.location.hash = ''
-    void runSearch(entry.request)
+    void runSearch({ query, filters })
   }
 
   async function toggleFavorite(movie: CatalogMovie) {
@@ -156,7 +161,18 @@ export function App() {
   }
 
   const searchResults = search?.resource?.data
-  const exactIds = new Set(searchResults?.results.filter(match => match.match_type === 'exact_title').map(match => match.movie_id))
+  const resultCount = searchResults?.results.length ?? 0
+  const totalPages = Math.ceil(resultCount / RESULTS_PER_PAGE)
+  const start = resultPage * RESULTS_PER_PAGE
+  const visibleResults = searchResults?.results.slice(start, start + RESULTS_PER_PAGE) ?? []
+  const exactIds = new Set(visibleResults.filter(match => match.match_type === 'exact_title').map(match => match.movie_id))
+
+  function changeResultPage(page: number) {
+    setResultPage(page)
+    resultsHeading.current?.focus({ preventScroll: true })
+    resultsHeading.current?.scrollIntoView({ block: 'start' })
+  }
+
   const applied = search?.request.filters
   const activeFilterCount = (applied?.genres?.length ?? 0) +
     [applied?.year_from, applied?.year_to, applied?.min_rating, applied?.original_language]
@@ -198,7 +214,7 @@ export function App() {
           </section>
           {search && <section className="results" aria-label={messages.search.results} aria-busy={loading}>
             <div className="section-bar">
-              <h2>{searchResults ? messages.search.count(searchResults.results.length) : messages.search.results}</h2>
+              <h2 ref={resultsHeading} tabIndex={-1}>{searchResults ? messages.search.count(resultCount) : messages.search.results}</h2>
               {filter}
             </div>
             {genres.resource?.error && <ErrorState message={messages.errors.genres} retry={genres.refresh} />}
@@ -209,8 +225,14 @@ export function App() {
             {searchResults && <div className="results-content">
               {searchResults.algorithm === 'mock' && <p className="demo-note">{messages.search.keyword}</p>}
               {searchResults.algorithm === 'semantic' && <p className="demo-note">{messages.search.semantic}</p>}
-              {searchResults.results.length ? grid(searchResults.results.map(result => result.movie), exactIds)
+              {searchResults.algorithm === 'exact_title' && <p className="demo-note">{messages.search.exactOnly}</p>}
+              {resultCount ? grid(visibleResults.map(result => result.movie), exactIds)
                 : <EmptyState title={messages.search.noResults}>{messages.search.noResultsHelp}</EmptyState>}
+              {totalPages > 1 && <nav className="result-pages" aria-label={messages.search.resultPages}>
+                <Button disabled={resultPage === 0} onClick={() => changeResultPage(resultPage - 1)}>{messages.search.previousPage}</Button>
+                <span role="status">{messages.search.pageStatus(resultPage + 1, totalPages)}</span>
+                <Button disabled={resultPage + 1 >= totalPages} onClick={() => changeResultPage(resultPage + 1)}>{messages.search.nextPage}</Button>
+              </nav>}
             </div>}
           </section>}
         </div>

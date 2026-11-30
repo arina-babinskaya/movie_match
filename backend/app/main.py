@@ -6,8 +6,8 @@ from time import perf_counter
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.concurrency import run_in_threadpool
@@ -19,6 +19,7 @@ from app.api.routes import DB, ERROR, router
 from app.catalog.media import CACHE_NAME
 from app.config import Settings
 from app.contracts import Health
+from app.db.models import MovieRow
 from app.db.repositories import CatalogRepository
 from app.search.engine import SearchUnavailable, load_factory
 from app.services import SearchService, catalog_snapshot
@@ -38,12 +39,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             def create_search() -> SearchService:
                 started = perf_counter()
                 with Session(engine) as db:
+                    try:
+                        db.execute(select(MovieRow.title_key, MovieRow.original_title_key, MovieRow.details).limit(0))
+                    except ProgrammingError as error:
+                        if getattr(error.orig, "sqlstate", None) != "42703":
+                            raise
+                        raise RuntimeError("Movie title columns are missing. Run alembic upgrade head.") from error
                     snapshot = catalog_snapshot(CatalogRepository(db), config.catalog_mode)
                 loaded = perf_counter()
-                search = SearchService(load_factory(name, config)(snapshot), name, config.catalog_mode)
+                try:
+                    search = load_factory(name, config)(snapshot)
+                except SearchUnavailable as error:
+                    logger.warning("Search engine %s unavailable at startup. Only exact titles can be searched. %s",
+                                   name, error)
+                    search = None
                 logger.info("Catalog %s: %d movies, snapshot %.2fs, %s index %.2fs", config.catalog_mode,
                             len(snapshot.movies), loaded - started, name, perf_counter() - loaded)
-                return search
+                return SearchService(search, name, config.catalog_mode)
 
             app.state.search = await run_in_threadpool(create_search)
             app.state.sessions = sessionmaker(engine)
@@ -55,7 +67,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.image_cache_dir = config.image_cache_dir
     app.state.secure_cookie = config.environment == "production"
     app.state.catalog_mode = config.catalog_mode
-    app.state.search_top_k = config.search_top_k
     app.include_router(router)
     app.add_middleware(SearchLimits, requests_per_minute=config.search_rate_limit)
     origins = [origin.strip() for origin in config.frontend_origins.split(",") if origin.strip()]

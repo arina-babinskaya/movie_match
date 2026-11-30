@@ -4,7 +4,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from app.config import DEFAULT_SEARCH_TOP_K, MAX_SEARCH_TOP_K
 from app.themes.contracts import ThemeDecision
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=50)]
@@ -94,7 +93,7 @@ class SearchFilters(Contract):
 
 class SearchRequest(Contract):
     query: Query
-    top_k: int = Field(default=DEFAULT_SEARCH_TOP_K, ge=1, le=MAX_SEARCH_TOP_K)
+    top_k: int | None = Field(default=None, ge=1)
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
 

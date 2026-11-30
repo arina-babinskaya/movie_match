@@ -1,5 +1,8 @@
 import re
+from collections.abc import Callable
+from functools import lru_cache, partial
 from hashlib import sha256
+from os import scandir
 from pathlib import Path
 
 EXTENSIONS = (".jpg", ".png", ".webp", ".avif")
@@ -11,11 +14,35 @@ def cache_key(url: str) -> str:
 
 
 def cached_url(url: str | None, directory: Path | None) -> str | None:
-    if not url or directory is None:
+    if directory is None:
+        return None
+    return _find_url(url, lambda filename: (directory / filename).is_file())
+
+
+def _find_url(url: str | None, exists: Callable[[str], bool]) -> str | None:
+    if not url:
         return None
     key = cache_key(url)
     for extension in EXTENSIONS:
         filename = key + extension
-        if (directory / filename).is_file():
+        if exists(filename):
             return "/media/" + filename
     return None
+
+
+@lru_cache(maxsize=4)
+def _cached_files(directory: Path, modified_at: int) -> frozenset[str]:
+    # The directory timestamp invalidates the snapshot when a cached file is moved in or out.
+    with scandir(directory) as entries:
+        return frozenset(entry.name for entry in entries if CACHE_NAME.fullmatch(entry.name) and entry.is_file())
+
+
+def image_cache_lookup(directory: Path | None) -> Callable[[str | None], str | None]:
+    if directory is not None:
+        try:
+            files = _cached_files(directory, directory.stat().st_mtime_ns)
+            if files:
+                return partial(_find_url, exists=files.__contains__)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+    return lambda _: None

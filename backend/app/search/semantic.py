@@ -7,7 +7,7 @@ from uuid import UUID
 import numpy as np
 from pydantic import BaseModel, Field, TypeAdapter
 
-from app.config import Settings
+from app.config import DEFAULT_E5_TOP_K, Settings
 from app.contracts import SearchFilters, SearchRequest, SearchResult
 from app.nlp.artifacts import sha256
 from app.nlp.transformer import EMBEDDING_DIM, TransformerEncoder
@@ -86,7 +86,10 @@ def load_index(
 
 
 class SemanticSearchEngine:
-    def __init__(self, snapshot: CatalogSnapshot, ids: list[UUID], matrix: np.ndarray, encoder: TransformerEncoder):
+    def __init__(
+        self, snapshot: CatalogSnapshot, ids: list[UUID], matrix: np.ndarray, encoder: TransformerEncoder,
+        *, default_top_k: int = DEFAULT_E5_TOP_K,
+    ):
         movies = {movie.id: movie for movie in snapshot.movies}
         if len(ids) != len(movies) or set(ids) != movies.keys() or matrix.shape != (len(ids), EMBEDDING_DIM):
             raise ValueError("Index rows must match the search catalog")
@@ -94,10 +97,11 @@ class SemanticSearchEngine:
         self.matrix = matrix
         self.encoder = encoder
         self.encoder_lock = Lock()
+        self.default_top_k = default_top_k
         # First put rows in UUID order so a stable descending score sort keeps the API tie-breaker.
         self.uuid_order = np.asarray(sorted(range(len(ids)), key=ids.__getitem__), dtype=np.intp)
 
-    def search(self, query: str, top_k: int = 10, filters: SearchFilters | None = None) -> list[SearchResult]:
+    def search(self, query: str, top_k: int | None = None, filters: SearchFilters | None = None) -> list[SearchResult]:
         request = SearchRequest(query=query, top_k=top_k, filters=filters or SearchFilters())
         candidates = self.uuid_order
         if request.filters.model_dump(exclude_defaults=True):
@@ -114,7 +118,8 @@ class SemanticSearchEngine:
             raise SearchUnavailable("Could not encode the query with the local E5 model") from error
         # Score without copying the full matrix. Select only eligible rows before top-k.
         scores = np.clip((self.matrix @ vectors[0])[candidates], -1, 1)
-        best = np.argsort(-scores, kind="stable")[:request.top_k]
+        limit = self.default_top_k if request.top_k is None else request.top_k
+        best = np.argsort(-scores, kind="stable")[:limit]
         return [SearchResult(movie_id=self.movies[candidates[row]].id, score=float(scores[row]), rank=rank)
                 for rank, row in enumerate(best, start=1)]
 
@@ -137,4 +142,4 @@ def build_search_engine(snapshot: CatalogSnapshot, *, settings: Settings) -> Sem
             f"Cannot start local E5 inference: {error}. Install requirements-ml.txt and populate the pinned cache "
             "with --download-model as described in docs/nlp-quickstart.md."
         ) from error
-    return SemanticSearchEngine(snapshot, ids, matrix, encoder)
+    return SemanticSearchEngine(snapshot, ids, matrix, encoder, default_top_k=settings.search_top_k)

@@ -35,7 +35,7 @@ class SearchUnavailable(RuntimeError):
 
 class SearchEngine(Protocol):
     def search(
-        self, query: str, top_k: int = 10, filters: SearchFilters | None = None
+        self, query: str, top_k: int | None = None, filters: SearchFilters | None = None
     ) -> list[SearchResult]: ...
 
 

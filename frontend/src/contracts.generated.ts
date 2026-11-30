@@ -12,7 +12,7 @@ export type MovieDetails = { "backdrop_url"?: string | null; "cached_backdrop_ur
 export type MovieMatch = { "match_type"?: "exact_title" | "semantic"; "movie": CatalogMovie; "movie_id": string; "rank": number; "score": number };
 export type MovieMetadata = { "budget"?: number | null; "cast"?: Array<string>; "directors"?: Array<string>; "homepage"?: string | null; "imdb_rating"?: number | null; "imdb_vote_count"?: number | null; "keywords"?: Array<string>; "production_companies"?: Array<string>; "production_countries"?: Array<string>; "release_date"?: string | null; "revenue"?: number | null; "runtime"?: number | null; "spoken_languages"?: Array<string>; "status"?: string | null; "tagline"?: string | null; "vote_count"?: number | null; "writers"?: Array<string> };
 export type SearchFilters = { "genres"?: Array<string>; "min_rating"?: number | null; "original_language"?: string | null; "year_from"?: number | null; "year_to"?: number | null };
-export type SearchRequest = { "filters"?: SearchFilters; "query": string; "top_k"?: number };
+export type SearchRequest = { "filters"?: SearchFilters; "query": string; "top_k"?: number | null };
 export type SearchResponse = { "algorithm": string; "query": string; "results": Array<MovieMatch>; "theme"?: ThemeDecision | null };
 export type ThemeDecision = { "detected_genre": string | null; "genre_count"?: number | null; "is_fallback": boolean; "strategy": string; "theme_id": GenreTheme; "total_results"?: number | null };
 

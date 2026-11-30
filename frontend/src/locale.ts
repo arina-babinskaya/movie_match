@@ -8,6 +8,9 @@ const en = {
     results: 'Search results', count: (count: number) => `${number(count)} ${count === 1 ? 'result' : 'results'} found`,
     noResults: 'No movies found', noResultsHelp: 'Try a different description or broaden your filters.',
     keyword: 'Keyword search', semantic: 'Semantic search', exact: 'Exact title match',
+    exactOnly: 'Exact title matches. Semantic search is unavailable.',
+    resultPages: 'Result pages', previousPage: 'Previous', nextPage: 'Next',
+    pageStatus: (current: number, total: number) => `Page ${number(current)} of ${number(total)}`,
   },
   filters: {
     title: 'Filters', panel: 'Search filters', genres: 'Genres', yearFrom: 'Release year from',

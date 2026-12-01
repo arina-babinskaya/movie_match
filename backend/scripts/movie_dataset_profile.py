@@ -106,11 +106,6 @@ def csv_batches(path: Path, batch_size: int = 12_000) -> Iterator[tuple[pd.DataF
             yield pd.DataFrame(rows, columns=header, dtype=object), lines, malformed
 
 
-def sha256_file(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def row_fingerprint(values: tuple[str, ...]) -> bytes:
     return hashlib.blake2b(repr(values).encode("utf-8", "surrogatepass"), digest_size=16).digest()
 

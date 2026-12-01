@@ -5,6 +5,8 @@ from hashlib import sha256
 from os import scandir
 from pathlib import Path
 
+from app.api import API_PREFIX
+
 EXTENSIONS = (".jpg", ".png", ".webp", ".avif")
 CACHE_NAME = re.compile(r"[a-f0-9]{64}\.(?:jpg|png|webp|avif)")
 
@@ -26,7 +28,7 @@ def _find_url(url: str | None, exists: Callable[[str], bool]) -> str | None:
     for extension in EXTENSIONS:
         filename = key + extension
         if exists(filename):
-            return "/media/" + filename
+            return f"{API_PREFIX}/media/{filename}"
     return None
 
 

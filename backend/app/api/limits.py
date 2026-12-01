@@ -4,6 +4,8 @@ from time import monotonic
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api import API_PREFIX
+
 
 def error_response(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status, headers=headers)
@@ -32,7 +34,7 @@ class SearchLimits:
             return True
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"].rstrip("/") != "/api/v1/search":
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"].rstrip("/") != f"{API_PREFIX}/search":
             await self.app(scope, receive, send)
             return
 

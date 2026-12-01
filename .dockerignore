@@ -6,6 +6,8 @@ models
 embeddings
 indexes
 artifacts
+reports
+experiments
 **/node_modules
 **/dist
 **/__pycache__
@@ -14,4 +16,5 @@ artifacts
 **/.mypy_cache
 **/.env
 **/.env.*
-docs
+**/.coverage
+**/htmlcov

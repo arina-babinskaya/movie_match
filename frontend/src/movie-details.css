@@ -1,5 +1,3 @@
-/* Keep browser scrollbars neutral on detail routes, including the light palettes. */
-:root:has(.movie-page) { scrollbar-color: auto; }
 :root:has([data-theme="animation"] .movie-page, [data-theme="family"] .movie-page, [data-theme="comedy"] .movie-page) {
   color-scheme: light;
 }

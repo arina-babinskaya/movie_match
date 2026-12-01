@@ -2,6 +2,7 @@ import {
   BookOpen, Clapperboard, Compass, Heart, Landmark, Mountain, Music2, Orbit, ScanSearch,
   Shield, Skull, Smile, Sparkles, Sun, Timer, WandSparkles, Zap,
 } from 'lucide-react'
+import { useLayoutEffect, type RefObject } from 'react'
 import type { GenreTheme } from '../contracts.generated'
 import { messages } from '../locale'
 
@@ -28,6 +29,28 @@ const themes = {
 
 export function supportedTheme(value: string | null | undefined): GenreTheme {
   return value && Object.hasOwn(themes, value) ? value as GenreTheme : 'default'
+}
+
+const scrollbarColors = [
+  ['--page-scrollbar-thumb', '--color-accent'],
+  ['--page-scrollbar-track', '--color-background'],
+  ['--page-scrollbar-hover', '--color-action-hover'],
+] as const
+
+export function usePageScrollbar(shell: RefObject<HTMLDivElement | null>, theme: GenreTheme | undefined) {
+  useLayoutEffect(() => {
+    if (!shell.current) return
+
+    // The viewport scrollbar is painted by the root, above the themed shell.
+    const palette = getComputedStyle(shell.current)
+    const rootStyle = document.documentElement.style
+    for (const [property, token] of scrollbarColors) {
+      rootStyle.setProperty(property, palette.getPropertyValue(token))
+    }
+    return () => {
+      for (const [property] of scrollbarColors) rootStyle.removeProperty(property)
+    }
+  }, [shell, theme])
 }
 
 export function ThemeDecoration({ theme, variant }: { theme: GenreTheme; variant?: 'detail' }) {

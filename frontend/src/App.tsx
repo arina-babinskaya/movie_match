@@ -7,9 +7,8 @@ import {
 import type { CatalogMovie, HistoryEntry, SearchFilters, SearchRequest, SearchResponse, ThemeDecision } from './contracts.generated'
 import { MovieDetails } from './MovieDetails'
 import { genreName, locale, messages } from './locale'
-import { supportedTheme, ThemeDecoration, ThemeLabel } from './themes/SearchTheme'
-
-const RESULTS_PER_PAGE = 60
+import { paginateResults } from './searchPagination'
+import { supportedTheme, ThemeDecoration, ThemeLabel, usePageScrollbar } from './themes/SearchTheme'
 
 type Resource<T> = { data: T; error?: never } | { data?: never; error: string } | null
 type SearchState = {
@@ -58,6 +57,7 @@ export function App() {
   const [mutationError, setMutationError] = useState('')
   const [feedback, setFeedback] = useState('')
   const searchController = useRef<AbortController | null>(null)
+  const appShell = useRef<HTMLDivElement>(null)
   const main = useRef<HTMLElement>(null)
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   const previousRoute = useRef(route)
@@ -161,10 +161,7 @@ export function App() {
   }
 
   const searchResults = search?.resource?.data
-  const resultCount = searchResults?.results.length ?? 0
-  const totalPages = Math.ceil(resultCount / RESULTS_PER_PAGE)
-  const start = resultPage * RESULTS_PER_PAGE
-  const visibleResults = searchResults?.results.slice(start, start + RESULTS_PER_PAGE) ?? []
+  const { resultCount, totalPages, visibleResults } = paginateResults(searchResults?.results ?? [], resultPage)
   const exactIds = new Set(visibleResults.filter(match => match.match_type === 'exact_title').map(match => match.movie_id))
 
   function changeResultPage(page: number) {
@@ -186,6 +183,8 @@ export function App() {
   const movie = detail.resource?.data
 
   const filmTheme = supportedTheme(movie?.theme?.theme_id)
+  const pageTheme = home ? theme : movieId ? filmTheme : undefined
+  usePageScrollbar(appShell, pageTheme)
   const backLink = <a className="back-link" href={fromFavorites ? '#favorites' : '#'}>
     <ArrowLeft size={17} aria-hidden="true" />
     {fromFavorites ? messages.movie.backFavorites : search?.resource?.data ? messages.movie.backResults : messages.movie.backSearch}
@@ -195,7 +194,7 @@ export function App() {
     {mutationError && <ErrorState message={mutationError} />}
   </>
 
-  return <div className="app-shell" data-theme={home ? theme : movieId ? filmTheme : undefined}>
+  return <div ref={appShell} className="app-shell" data-theme={pageTheme}>
     <Header route={route} />
     <main ref={main} tabIndex={-1} className={home ? 'search-main' : movieId ? 'movie-page' : 'page'}>
       {home && <>

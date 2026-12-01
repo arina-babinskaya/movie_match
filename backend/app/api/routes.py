@@ -3,16 +3,20 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.contracts import CatalogMovie, ErrorResponse, FavoriteRequest, Genre, HistoryEntry, MovieDetails, SearchRequest, SearchResponse
+from app.api import API_PREFIX
+from app.catalog.media import CACHE_NAME
+from app.contracts import CatalogMovie, ErrorResponse, FavoriteRequest, Genre, Health, HistoryEntry, MovieDetails, SearchRequest, SearchResponse
 from app.db.models import MovieRow
 from app.db.repositories import SESSION_LIFETIME, CatalogRepository, VisitorRepository
 
 COOKIE = "moviematch_session"
 ERROR = {"model": ErrorResponse}
 
-router = APIRouter(prefix="/api/v1", responses={422: ERROR, 503: ERROR})
+router = APIRouter(prefix=API_PREFIX, responses={422: ERROR, 503: ERROR})
 
 
 def use_db(request: Request) -> Iterator[Session]:
@@ -32,9 +36,26 @@ def ensure_visitor(
         session_id, new_token = repository.create()
         response.set_cookie(
             COOKIE, new_token, max_age=int(SESSION_LIFETIME.total_seconds()), httponly=True, secure=request.app.state.secure_cookie,
-            samesite="lax", path="/api/v1",
+            samesite="lax", path=API_PREFIX,
         )
     return session_id
+
+
+@router.get("/health", operation_id="getHealth")
+def health(db: DB) -> Health:
+    db.execute(text("SELECT 1"))
+    return Health(status="ok")
+
+
+@router.get("/media/{filename}", include_in_schema=False)
+def media(filename: str, request: Request) -> FileResponse:
+    directory = request.app.state.image_cache_dir
+    if directory is None or not CACHE_NAME.fullmatch(filename):
+        raise HTTPException(404, "Image not found")
+    path = directory / filename
+    if not path.is_file():
+        raise HTTPException(404, "Image not found")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.post("/session", status_code=204, operation_id="ensureSession")

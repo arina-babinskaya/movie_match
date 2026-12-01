@@ -1,4 +1,4 @@
-const en = {
+export const messages = {
   nav: { search: 'Search', favorites: 'Favorites', history: 'History', main: 'Main navigation', home: 'MovieMatch home' },
   search: {
     hero: 'What are we', heroSecond: 'watching', heroAccent: 'today?',
@@ -63,7 +63,6 @@ const en = {
   },
 }
 
-export const messages = en
 export const locale = 'en-US'
 
 export function number(value: number, digits = 0) {

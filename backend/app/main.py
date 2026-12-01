@@ -3,22 +3,21 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from time import perf_counter
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from app.api import API_PREFIX
 from app.api.limits import SearchLimits, error_response
-from app.api.routes import DB, ERROR, router
-from app.catalog.media import CACHE_NAME
+from app.api.routes import router
 from app.config import Settings
-from app.contracts import Health
 from app.db.models import MovieRow
 from app.db.repositories import CatalogRepository
 from app.search.engine import SearchUnavailable, load_factory
@@ -33,12 +32,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(config.sqlalchemy_url(), pool_pre_ping=True)
+        sessions = sessionmaker(engine)
         try:
             name = config.search_engine or ("mock" if config.catalog_mode == "demo" else "semantic")
 
             def create_search() -> SearchService:
                 started = perf_counter()
-                with Session(engine) as db:
+                with sessions() as db:
                     try:
                         db.execute(select(MovieRow.title_key, MovieRow.original_title_key, MovieRow.details).limit(0))
                     except ProgrammingError as error:
@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return SearchService(search, name, config.catalog_mode)
 
             app.state.search = await run_in_threadpool(create_search)
-            app.state.sessions = sessionmaker(engine)
+            app.state.sessions = sessions
             yield
         finally:
             engine.dispose()
@@ -77,18 +77,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.middleware("http")
-    async def private_api(
+    async def cache_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
-        if request.url.path.startswith("/api/v1/"):
-            response.headers["Cache-Control"] = "no-store"
+        path = request.url.path
+        if path.startswith(f"{API_PREFIX}/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        elif config.static_dir and path in {"/", "/index.html"}:
+            response.headers["Cache-Control"] = "no-cache"
         return response
-
-    @app.get("/health", operation_id="getHealth", responses={503: ERROR})
-    def health(db: DB) -> Health:
-        db.execute(text("SELECT 1"))
-        return Health(status="ok")
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -104,16 +102,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def unavailable(request: Request, exc: Exception) -> JSONResponse:
         logger.error("Dependency unavailable (%s)", type(exc).__name__)
         return error_response(503, "unavailable", "Service temporarily unavailable")
-
-    @app.get("/media/{filename}", include_in_schema=False)
-    def media(filename: str) -> FileResponse:
-        directory = config.image_cache_dir
-        if directory is None or not CACHE_NAME.fullmatch(filename):
-            raise HTTPException(404, "Image not found")
-        path = directory / filename
-        if not path.is_file():
-            raise HTTPException(404, "Image not found")
-        return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
     if config.static_dir:
         app.mount("/", StaticFiles(directory=config.static_dir, html=True), name="frontend")

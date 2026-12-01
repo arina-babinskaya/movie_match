@@ -213,16 +213,24 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", choices=tuple(CATALOG_PREFIXES), default=settings.catalog_mode)
     parser.add_argument("--input-dir", type=Path, help="directory with the full Parquet catalog or demo JSON fixtures")
-    parser.add_argument("--details-only", action="store_true", help="refresh metadata of existing full catalogue rows")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--details-only", action="store_true", help="refresh metadata of existing full catalogue rows")
+    mode.add_argument("--if-empty", action="store_true", help="skip import when the selected catalog already has movies")
     args = parser.parse_args()
     if args.details_only and args.catalog != "full":
         parser.error("--details-only requires --catalog full")
     directory = args.input_dir or (PROCESSED if args.catalog == "full" else DATA)
     try:
-        movies, genres = read_catalog(directory, args.catalog)
         engine = create_engine(settings.sqlalchemy_url())
         try:
             with Session(engine) as db, db.begin():
+                if args.if_empty:
+                    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CATALOG_WRITE_LOCK})
+                    prefix = CATALOG_PREFIXES[args.catalog]
+                    if db.scalar(select(MovieRow.id).where(MovieRow.external_id.startswith(prefix)).limit(1)) is not None:
+                        LOGGER.info("Using existing %s catalog", args.catalog)
+                        return
+                movies, genres = read_catalog(directory, args.catalog)
                 if args.details_only:
                     changed = backfill_details(db, movies)
                 else:

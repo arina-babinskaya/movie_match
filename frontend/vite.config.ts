@@ -7,7 +7,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     strictPort: true,
-    proxy: { '/api': backend, '/media': backend },
-    watch: process.env.VITE_USE_POLLING === 'true' ? { usePolling: true } : undefined,
+    proxy: { '/api': backend },
   },
 })

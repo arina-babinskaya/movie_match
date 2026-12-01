@@ -34,8 +34,6 @@ class SearchService:
             hits = self.engine.search(request.query, request.top_k, request.filters)
             matches = self._merge_results(request, catalog, exact_ids, hits)
         except SearchUnavailable:
-            if not exact_ids:
-                raise
             matches = self._merge_results(request, catalog, exact_ids, [])
             if not matches:
                 raise

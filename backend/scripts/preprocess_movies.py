@@ -12,7 +12,8 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
 
-from scripts.movie_dataset_profile import LIST_COLUMNS, SourceProfile, csv_batches, row_fingerprint, sha256_file
+from app.nlp.artifacts import sha256
+from scripts.movie_dataset_profile import LIST_COLUMNS, SourceProfile, csv_batches, row_fingerprint
 from scripts.movie_dedup import Candidate, SourceIdentityAudit, deduplicate
 from scripts.movie_images import IMAGE_REPORT_HEADER, ImageValidator
 from scripts.movie_metadata import GENRES, clean_text, normalize
@@ -24,21 +25,6 @@ BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
 DEMO = BACKEND / "app/data"
 LOG = logging.getLogger("preprocess_movies")
-REASON_LABELS = {
-    "malformed_csv_record": "Повреждённая запись CSV", "invalid_tmdb_id": "Некорректный TMDB ID",
-    "missing_title": "Нет корректного названия", "missing_overview": "Нет описания",
-    "short_overview": "Описание короче порога", "placeholder_overview": "Заглушка вместо описания",
-    "missing_genres": "Нет корректных жанров", "missing_cast": "Нет корректных актёров",
-    "missing_or_invalid_poster": "Нет корректного постера", "invalid_tmdb_vote_count": "Некорректное число оценок TMDB",
-    "invalid_tmdb_rating": "Некорректный рейтинг TMDB", "cancelled": "Отменён",
-    "unreleased": "Ещё не вышел", "adult_excluded": "Ограничение каталога adult=True",
-    "missing_or_invalid_backdrop": "Нет требуемого фонового изображения", "missing_directors": "Нет требуемого режиссёра",
-    "runtime_below_minimum_or_unknown": "Продолжительность неизвестна или ниже порога",
-    "tmdb_votes_below_minimum": "Оценок TMDB меньше порога", "poster_confirmed_missing": "CDN подтвердил отсутствие постера",
-    "backdrop_confirmed_missing": "CDN подтвердил отсутствие обязательного фона", "duplicate_exact": "Полный дубликат",
-    "duplicate_tmdb": "Дубликат по TMDB ID", "duplicate_imdb": "Подтверждённый дубликат по IMDb ID",
-    "max_movies_limit": "Ограничение --max-movies",
-}
 
 
 def nonnegative(value: str) -> int:
@@ -53,7 +39,8 @@ def nonnegative(value: str) -> int:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=REPO / "data/moviemovie-dataset.csv")
+    source = REPO / "data/moviemovie-dataset.csv"
+    parser.add_argument("--input", type=Path, default=source if source.is_file() else source.with_suffix(".csv.csv"))
     parser.add_argument("--output-dir", type=Path, default=REPO / "data/processed")
     parser.add_argument("--min-votes", type=nonnegative, default=10)
     parser.add_argument("--min-overview-length", type=nonnegative, default=30)
@@ -199,70 +186,18 @@ def check_images(args: argparse.Namespace, directory: Path, candidates: list[Can
             }
 
 
-def report_markdown(report: dict) -> str:
-    source, after, images = report["source"], report["output"], report["images"]
-    lines = [
-        "# MovieMatch — результаты предобработки", "",
-        f"Прочитано **{source['rows']:,}** записей и {source['column_count']} столбцов из `{source['filename']}` ({source['size_bytes']:,} байт).",
-        f"Сохранено **{report['retained_rows']:,}** фильмов ({report['retained_percent']:.2f}%). В контракт `Movie` вошло **{after['compatible_catalog_rows']:,}**.",
-        f"Отклонено **{report['rejected_rows']:,}** записей. Исправлены поля в **{report['retained_rows_with_corrections']:,}** сохранённых записях.",
-        f"Версия {report['version']}. Дата отбора {report['parameters']['as_of_date']}. SHA-256 исходника `{source['sha256']}`.", "",
-        "## Причины исключения", "",
-        "Одна основная причина учитывается в балансе строк. Совпавшие признаки показаны в отдельном столбце.", "",
-        "| Причина | Основная | Дополнительная |", "|---|---:|---:|",
-    ]
-    primary, additional = report["rejections_primary"], report["rejections_additional"]
-    lines.extend(f"| {label} | {primary.get(key, 0):,} | {additional.get(key, 0):,} |" for key, label in REASON_LABELS.items())
-    lines.extend([
-        "", f"Дубликатов исключено **{report['removed_duplicates']:,}**. В исходнике {source['duplicates']['exact_extra_rows']:,} полных повторов, "
-        f"{source['duplicates']['tmdb_extra_rows']:,} повторных TMDB ID и {source['duplicates']['imdb_extra_rows']:,} повторных IMDb ID.",
-        f"В исходнике найдено **{report['source_id_conflict_groups']:,}** групп с несколькими соответствиями ID. "
-        f"Неоднозначных групп среди кандидатов **{report['identity_conflict_groups']:,}**. "
-        f"Конфликтов с контрактом **{after['contract_conflicts']:,}**.", "",
-        "## Чувствительность к порогу голосов TMDB", "",
-        "Одинаковые локальные правила с обязательным актёрским составом. Для каждого порога удалены его дубликаты.", "",
-        "| Минимум оценок | Уникальных фильмов |", "|---:|---:|",
-    ])
-    lines.extend(f"| {threshold} | {count:,} |" for threshold, count in report["vote_threshold_sensitivity"].items())
-    lines.extend([
-        "", "## Изображения", "",
-        f"Каталог содержит **{images['posters']:,}** постеров и **{images['backdrops']:,}** фонов. "
-        f"Фильмов без фона **{images['movies_without_backdrop']:,}**.",
-        f"В проверку выбрано **{images['films_selected']:,}** записей. Проверено по сети **{images['unique_urls_checked_live']:,}** уникальных URL "
-        f"за {images['actual_http_requests']:,} запросов к CDN. Из кэша взято **{images['unique_urls_from_cache']:,}** результатов.",
-        f"Доступны **{images['unique_urls'].get('available', 0):,}**, подтверждённо отсутствуют **{images['unique_urls'].get('missing', 0):,}**, "
-        f"с временной ошибкой **{images['temporary_errors']:,}**. Ссылок каталога без подтверждения доступности **{images['unconfirmed_output_references']:,}**.",
-    ])
-    if not images["api_key_available"]:
-        lines.append("Переменная `TMDB_API_KEY` отсутствовала. Поиск замен через API не запускался.")
-    lines.extend(["", "## Пропуски и распределения", "",
-                  "В `source_profile.json` содержатся логические типы, пропуски по полям, распределения, признаки повреждённой кодировки и форматы списков. "
-                  "В `preprocessing_report.json` дополнительно приведены распределения после очистки, найденные дефекты и счётчики исправлений.", "",
-                  "| Поле | Исходно пустых | После очистки пустых |", "|---|---:|---:|"])
-    for field, target in (("overview", "overview"), ("cast", "cast"), ("genres", "genres"), ("directors", "directors"),
-                          ("poster_path", "poster_url"), ("backdrop_path", "backdrop_url"), ("release_date", "release_date")):
-        lines.append(f"| `{field}` | {source['missing'][field]['count']:,} | {after['missing'].get(target, {}).get('count', 0):,} |")
-    lines.extend(["", "## Размеры файлов", "", "| Файл | Байт |", "|---|---:|"])
-    lines.extend(f"| `{name}` | {size:,} |" for name, size in sorted(report["output_sizes_bytes"].items()))
-    return "\n".join(lines) + "\n"
-
-
-def write_report(directory: Path, report: dict, *, extended_export: bool) -> None:
-    names = ["preprocessing_report.json"]
-    if extended_export:
-        names.append("preprocessing_report.md")
+def write_report(directory: Path, report: dict) -> None:
+    path = directory / "preprocessing_report.json"
     sizes = {file.name: file.stat().st_size for file in directory.iterdir()}
-    sizes.update(dict.fromkeys(names, 0))
+    sizes[path.name] = 0
     report["output_sizes_bytes"] = sizes
     for _ in range(10):
-        write_json(directory / names[0], report)
-        if extended_export:
-            (directory / names[1]).write_bytes(report_markdown(report).encode("utf-8"))
-        measured = {name: (directory / name).stat().st_size for name in names}
-        if all(sizes[name] == size for name, size in measured.items()):
+        write_json(path, report)
+        measured = path.stat().st_size
+        if sizes[path.name] == measured:
             return
-        sizes.update(measured)
-    raise RuntimeError("Report sizes did not stabilize")
+        sizes[path.name] = measured
+    raise RuntimeError("Report size did not stabilize")
 
 
 def preprocess(args: argparse.Namespace) -> dict:
@@ -273,7 +208,7 @@ def preprocess(args: argparse.Namespace) -> dict:
         raise ValueError("The output directory must not replace the source or the demonstration catalog")
     if args.image_cache and args.image_cache.resolve().is_relative_to(args.output_dir):
         raise ValueError("The reusable image cache must be outside the managed output directory")
-    source_digest = sha256_file(args.input)
+    source_digest = sha256(args.input)
     known_ids = existing_ids([DEMO / "movies.json", *args.existing_catalog])
     genre_names = {slug: name for slug, name in GENRES.values()}
     genre_names.update((entry["slug"], entry["name"]) for entry in json.loads((DEMO / "genres.json").read_bytes()))
@@ -336,7 +271,7 @@ def preprocess(args: argparse.Namespace) -> dict:
         LOG.info("Writing and validating %s retained movies", len(winners))
         output = export_movies(directory, winners, known_ids, preview_size, args.seed, genre_names,
                                extended_export=args.extended_export)
-        if sha256_file(args.input) != source_digest:
+        if sha256(args.input) != source_digest:
             raise RuntimeError("Source CSV changed during processing; results not published")
         report = {
             "version": VERSION, "source": source, "output": output,
@@ -345,14 +280,14 @@ def preprocess(args: argparse.Namespace) -> dict:
             "retained_rows": len(winners), "retained_unique_tmdb_ids": len({entry.movie["tmdb_id"] for entry in winners}),
             "retained_percent": round(100 * len(winners) / max(source["rows"], 1), 4),
             "rejected_rows": sum(rejected.primary.values()), "rejections_primary": rejected.primary,
-            "rejections_additional": rejected.additional, "reason_labels_ru": REASON_LABELS, "detected_source_conditions": detected,
+            "rejections_additional": rejected.additional, "detected_source_conditions": detected,
             "removed_duplicates": sum(count for key, count in rejected.primary.items() if key.startswith("duplicate_")),
             "identity_conflict_groups": len(conflicts), "source_id_conflict_groups": len(source_conflicts),
             "source_id_conflicts_by_type": Counter(entry["reason"] for entry in source_conflicts), "metadata_review": metadata_review,
             "retained_rows_with_corrections": sum(bool(entry.corrections) for entry in winners), "corrections": corrected,
             "vote_threshold_sensitivity": sensitivity, "images": images,
         }
-        write_report(directory, report, extended_export=args.extended_export)
+        write_report(directory, report)
     LOG.info("Finished: %s retained, %s rejected", report["retained_rows"], report["rejected_rows"])
     return report
 

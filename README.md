@@ -8,6 +8,7 @@ MovieMatch — студенческий проект, который помог�
 
 ## 🚀 Что нужно для запуска
 
+- **GNU Make** с командой `make` в терминале.
 - **Docker с Docker Compose v2.** На Windows подойдёт Docker Desktop. Запустите Docker перед выполнением команд.
 - **Браузер** и свободный порт `8000` на компьютере.
 - **Интернет для первой сборки** и загрузки зависимостей. Для полного режима также нужны каталог и файлы модели из списка ниже.
@@ -18,16 +19,31 @@ MovieMatch — студенческий проект, который помог�
 
 ## ⚡ Быстрый запуск
 
-Откройте терминал в папке проекта, где лежит `docker-compose.yml`. С готовыми файлами из списка ниже приложение запускается одной командой.
+Откройте терминал в папке проекта, где лежит `Makefile`. Перед запуском полного каталога подготовьте файлы из списка ниже.
 
 ```powershell
-docker compose up -d --build --wait
+make build
+make start
 ```
 
-При первом запуске Docker соберёт образ, подготовит базу и загрузит каталог, если он ещё пуст. На это понадобится время.
+`make build` собирает Docker-образ с backend и frontend. `make start` запускает его и ждёт готовности PostgreSQL и FastAPI. При первом запуске пустая база заполнится каталогом.
 
 - **Приложение** — [http://localhost:8000](http://localhost:8000)
 - **Swagger** — [http://localhost:8000/docs](http://localhost:8000/docs)
+
+### ⏹️ Остановка и управление
+
+```powershell
+make stop
+```
+
+Данные PostgreSQL сохраняются в томе Docker. Для следующего запуска достаточно `make start`. После правок кода сначала выполните `make build`.
+
+| Команда | Что делает |
+|---|---|
+| `make restart` | Перезапускает приложение и ждёт готовности сервисов |
+| `make logs` | Показывает журналы приложения и базы. Для выхода нажмите **Ctrl+C** |
+| `make help` | Показывает все команды и их назначение |
 
 ### 📁 Файлы для полного каталога
 
@@ -49,14 +65,15 @@ Parquet и индекс должны относиться к **одной вер
 
 ```powershell
 $env:CATALOG_MODE = 'demo'
-docker compose up -d --build --wait
+make build
+make start
 ```
 
 Когда файлы полного каталога будут готовы, снимите настройку деморежима и запустите приложение снова.
 
 ```powershell
 Remove-Item Env:CATALOG_MODE -ErrorAction SilentlyContinue
-docker compose up -d --build --wait
+make start
 ```
 
 ---
@@ -131,7 +148,7 @@ docker compose up -d --build --wait
 | Backend | Python 3.13, FastAPI, SQLAlchemy, Alembic |
 | Frontend | React, TypeScript, Vite, Tailwind CSS |
 | База данных | PostgreSQL |
-| Инфраструктура | Docker, Docker Compose, Makefile |
+| Инфраструктура | Docker, Docker Compose, GNU Make |
 
 ---
 
@@ -199,14 +216,12 @@ Pop-Location
 
 ### 🗃️ 3. Импортировать каталог
 
-При первом штатном запуске Docker сам выполнит миграции и заполнит пустую базу. При необходимости импорт можно запустить вручную из корня проекта.
+При первом `make start` приложение само применит миграции и заполнит пустую базу. Для ручного импорта выполните команды ниже из корня проекта. `make import` также применяет миграции, а перезапуск загружает актуальный каталог и индекс.
 
 ```powershell
-docker compose up -d --wait db
-docker compose build api
-docker compose run --rm --no-deps api alembic upgrade head
-docker compose run --rm --no-deps api python -m app.db.seed --catalog full
-docker compose up -d --force-recreate --wait api
+make build
+make import
+make restart
 ```
 
 ---
